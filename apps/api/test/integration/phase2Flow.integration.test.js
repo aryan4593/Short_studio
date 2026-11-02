@@ -65,6 +65,16 @@ test(
         createRequireUser({ authMode: "development" }),
         scriptsController.get,
       );
+      app.patch(
+        "/api/scripts/:id",
+        createRequireUser({ authMode: "development" }),
+        scriptsController.update,
+      );
+      app.post(
+        "/api/scripts/:id/approve",
+        createRequireUser({ authMode: "development" }),
+        scriptsController.approve,
+      );
       app.get(
         "/api/generation-jobs/:jobId",
         createRequireUser({ authMode: "development" }),
@@ -132,6 +142,38 @@ test(
         script.scenes.reduce((sum, scene) => sum + scene.duration, 0),
         30,
       );
+
+      const editableScript = {
+        title: script.title,
+        hook: script.hook,
+        totalDuration: script.totalDuration,
+        language: script.language,
+        narration: script.narration,
+        callToAction: script.callToAction,
+        description: script.description,
+        hashtags: script.hashtags,
+        scenes: script.scenes.map(
+          ({ sceneNumber, duration, narration, visualDescription, mood, transition }) => ({
+            sceneNumber,
+            duration,
+            narration,
+            visualDescription,
+            mood,
+            transition,
+          }),
+        ),
+      };
+      const saved = await fetch(`${baseUrl}/api/scripts/${script.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editableScript),
+      });
+      assert.equal(saved.status, 200, JSON.stringify(await saved.json()));
+      const approved = await fetch(`${baseUrl}/api/scripts/${script.id}/approve`, {
+        method: "POST",
+      });
+      assert.equal(approved.status, 200);
+      assert.equal((await approved.json()).script.status, "APPROVED");
     } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
       await worker.close();

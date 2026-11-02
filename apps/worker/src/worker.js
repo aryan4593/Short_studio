@@ -12,7 +12,23 @@ const worker = new Worker(GENERATION_QUEUE_NAME, generationProcessor, {
   concurrency: workerConfig.concurrency,
 });
 
-worker.on("ready", () => logger.info("Generation worker connected and waiting for jobs"));
+worker.on("ready", () =>
+  logger.info(
+    {
+      provider: workerConfig.llmProvider,
+      fallbackProvider: workerConfig.llmFallbackProvider,
+      groqModel: workerConfig.groqModel ?? null,
+      groqModel2: workerConfig.groqModel2 ?? workerConfig.groqModel ?? null,
+      geminiModel: workerConfig.geminiModel,
+      groqKeysConfigured:
+        Number(Boolean(workerConfig.groqApiKey)) + Number(Boolean(workerConfig.groqApiKey2)),
+      geminiKeyConfigured: Boolean(workerConfig.geminiApiKey),
+      requestMinIntervalMs: workerConfig.llmMinRequestIntervalMs,
+      maxProviderRetries: workerConfig.llmMaxRetries,
+    },
+    "Generation worker ready with provider configuration",
+  ),
+);
 worker.on("completed", (job) => logger.info({ jobId: job.id }, "Job completed"));
 worker.on("failed", (job, error) => {
   logger.error({ jobId: job?.id, err: error }, "Job failed");
@@ -27,9 +43,9 @@ worker.on("failed", (job, error) => {
       data: {
         status: isFinalAttempt ? "FAILED" : "QUEUED",
         currentStage: isFinalAttempt ? "failed" : stage,
-        errorCode: isFinalAttempt ? "WORKER_FAILED" : "WORKER_RETRYING",
+        errorCode: isFinalAttempt ? (error.code ?? "WORKER_FAILED") : "WORKER_RETRYING",
         errorMessage: isFinalAttempt
-          ? "Background processing failed after all retry attempts. Check worker logs."
+          ? String(error.message).slice(0, 1_000)
           : "A worker attempt failed; BullMQ will retry the job.",
         finishedAt: isFinalAttempt ? new Date() : null,
       },

@@ -29,7 +29,7 @@ The Phase 1 repository did not include migration history. Do not run `migrate de
 
 1. Confirm the database already contains the Phase 1 tables matching `packages/database/prisma/migrations/20261102000000_phase1_baseline/migration.sql` and has no existing Prisma migration history.
 2. Add the LLM settings below to your existing `.env`; do not overwrite existing credentials/settings by copying `.env.example` over it.
-3. Mark the existing Phase 1 schema as the baseline and deploy only the additive Phase 2 migration:
+3. Mark the existing Phase 1 schema as the baseline and deploy the additive Phase 2 and Phase 3A migrations:
 
 ```bash
 npm run db:generate
@@ -41,24 +41,34 @@ npm run db:deploy
 
 ## LLM provider configuration
 
-The worker reads provider settings from the root `.env`. No LLM provider is silently substituted when a request fails.
+The worker reads provider settings from the root `.env`. Provider failover is disabled unless `LLM_FALLBACK_PROVIDER` explicitly enables it.
 
-### Gemini (default cloud provider)
+### GroqCloud primary with Groq and Gemini failover
+
+```dotenv
+LLM_PROVIDER=groq
+LLM_FALLBACK_PROVIDER=gemini
+GROQ_API_KEY=your-first-server-side-key
+GROQ_API_KEY_2=your-second-server-side-key
+GROQ_MODEL=your-enabled-model-id
+GROQ_MODEL_2=optional-different-model-id
+GEMINI_API_KEY=your-server-side-fallback-key
+GEMINI_MODEL=gemini-3.8-flash
+GEMINI_THINKING_LEVEL=low
+LLM_MAX_RETRIES=0
+LLM_TIMEOUT_MS=60000
+LLM_MIN_REQUEST_INTERVAL_MS=2000
+```
+
+Requests try Groq key 1, then Groq key 2, then Gemini. Each new generation alternates which Groq key is tried first. `GROQ_MODEL_2` can select a separate model for the second key; if blank, it uses `GROQ_MODEL`. The example sets `LLM_MAX_RETRIES=0`, so a failed key/provider advances without internal retries, and spaces outbound LLM requests by two seconds. Adjust `LLM_MIN_REQUEST_INTERVAL_MS` to match the selected model's rate limits. Worker success logs report the route label (for example, `groq-key-2`) without logging credentials. Multiple keys in one Groq organization/project do not multiply its rate limits; they mainly cover credential-specific failures. Keep all keys only in the server-side root `.env`; never add them to a `VITE_` variable or browser code. Check provider pricing, quotas, and data terms before use.
+
+### Gemini as primary (optional)
 
 ```dotenv
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=your-server-side-key
-GEMINI_MODEL=gemini-2.5-flash
-```
-
-Keep the key only in the server-side root `.env`; never add it to a `VITE_` variable or browser code. Check provider pricing, quotas, and data terms before use.
-
-### GroqCloud
-
-```dotenv
-LLM_PROVIDER=groq
-GROQ_API_KEY=your-server-side-key
-GROQ_MODEL=your-enabled-model-id
+GEMINI_MODEL=gemini-3.8-flash
+GEMINI_THINKING_LEVEL=low
 ```
 
 ### OpenRouter
@@ -91,7 +101,7 @@ ollama pull qwen2.5:7b
 
 If you choose a different model, change `OLLAMA_MODEL` and pull that model. The API and worker must be able to reach `OLLAMA_BASE_URL`.
 
-Provider calls time out after `LLM_TIMEOUT_MS` and retry HTTP 429, HTTP 5xx, and timeout failures up to `LLM_MAX_RETRIES` times with exponential backoff beginning at `LLM_RETRY_BASE_DELAY_MS`. HTTP 401/403 fail immediately. No provider fallback occurs.
+Provider calls time out after `LLM_TIMEOUT_MS` and retry HTTP 429, HTTP 5xx, and timeout failures up to `LLM_MAX_RETRIES` times with exponential backoff beginning at `LLM_RETRY_BASE_DELAY_MS`. Once the configured provider chain is exhausted, the job is marked failed instead of repeating the full chain through BullMQ. HTTP 401/403 fail immediately at each provider and advance to the next configured provider. Gemini 3 defaults to low thinking for shorter response times; set `GEMINI_THINKING_LEVEL` to `medium` or `high` when quality needs more reasoning.
 
 ### Mock provider (tests only)
 
@@ -105,6 +115,12 @@ Set `LLM_PROVIDER=mock` only for local pipeline demonstrations. Output is explic
 - `GET /api/scripts/:id`, `GET /api/scripts/project/:projectId`, `PATCH /api/scripts/:id`, `POST /api/scripts/:id/regenerate`, and `POST /api/scripts/:id/approve` are all owner-scoped.
 - Scripts are generated from the model's knowledge; Phase 2 does not perform web research or fact verification. Review claims before publishing.
 
+## Visual planning (Phase 3A)
+
+Approve a script in the editor, then use **Plan visuals** to select one of the registered visual styles and queue a plan for every scene. The worker considers the full script and neighboring scene context, uses the explicitly configured LLM, validates all compositions, and stores one versioned JSON composition per scene. The editor shows each template, why it fits the scene, visual elements, and animation instructions. Use **Regenerate scene** to replace one scene's composition while retaining established visual continuity. Templates and styles are centrally registered in `packages/ai-core/src/visual/registries.js`; adding a category does not require planner code changes.
+
+This phase defines compositions only. It does not download assets, generate images/video, render animations, produce voice/subtitles, or publish videos. The LLM is instructed to return only supported JSON; the application rejects arbitrary executable code and unsupported fields.
+
 ## Tests and checks
 
 ```bash
@@ -115,7 +131,7 @@ npm run lint
 npm run format:check
 ```
 
-`npm test` runs deterministic provider, schema/quality, ownership, API-service, and processor unit tests. `npm run test:integration` requires the migrated PostgreSQL and Redis services to be running. It uses an isolated queue, a temporary local project, and the test-only mock provider; test data is cleaned up afterward.
+`npm test` runs deterministic provider, script and visual schema/planner, ownership, API-service, and worker persistence unit tests. All provider responses in tests are mocked; tests do not consume API credits. `npm run test:integration` requires the migrated PostgreSQL and Redis services to be running. It uses an isolated queue, a temporary local project, and the test-only mock provider; test data is cleaned up afterward.
 
 The Phase 1 infrastructure smoke flow remains available with `npm run smoke`.
 

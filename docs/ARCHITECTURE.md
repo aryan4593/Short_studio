@@ -2,7 +2,7 @@
 
 ## Current architecture
 
-The repository is an npm-workspaces modular monolith with a separately runnable JavaScript worker. App source uses modern JavaScript ES modules (`.js`) and React JSX (`.jsx`); TypeScript is intentionally excluded. `packages/database` owns the Prisma schema and generated JavaScript client. `packages/shared` contains queue identifiers/defaults and validated queue payloads. The AI core owns script prompts, output contracts, timing checks, and one controlled correction; provider adapters implement Ollama, Gemini, and an explicitly selected test mock.
+The repository is an npm-workspaces modular monolith with a separately runnable JavaScript worker. App source uses modern JavaScript ES modules (`.js`) and React JSX (`.jsx`); TypeScript is intentionally excluded. `packages/database` owns the Prisma schema and generated JavaScript client. `packages/shared` contains queue identifiers/defaults and validated queue payloads. The AI core owns script generation/quality checks and a provider-independent visual planner with a strict composition schema and extensible template/style registries. Provider adapters implement Gemini, GroqCloud, OpenRouter, optional Ollama, and an explicitly selected test mock.
 
 ```text
 React/Vite dashboard
@@ -23,7 +23,14 @@ Express API ─────── PostgreSQL via Prisma
 6. The worker calls only the configured LLM provider, validates structured output and timing, permits one correction pass for invalid output, and writes `GeneratedScript` plus `ScriptScene` rows in a transaction with the completed job result.
 7. The web client polls the existing owner-scoped generation-job endpoint and fetches the owner-scoped script when complete.
 
-Ollama, Gemini, and mock selection is explicit; a provider failure never silently switches. The mock is visibly test-only. The script flow shares the existing BullMQ queue and database job model. If Redis enqueue fails, the API persists a failed job and returns `503`. A transactional outbox/reconciliation loop is still needed for process crashes between DB commit and Redis submission.
+## Visual planning flow (Phase 3A)
+
+1. An owner approves a script, then requests visual planning with a registered style. The API checks script ownership and approval, creates queued composition placeholders and a generation job in a transaction, and adds `visuals.plan` to the existing BullMQ queue.
+2. The worker loads the approved script and ordered scene context, calls the selected provider once for the whole video (or only the target scene when regenerating), validates each strict Zod composition, and stores the result per scene.
+3. The planner prompt is provider-independent and describes the topic as the basis for visual choices. Device and software visuals are optional; supported typography, illustrations, diagrams, charts, maps, timelines, objects, and environments can be selected from registered templates. Gemini receives JSON mode plus a compact output contract with exact nested field shapes and a valid composition example; the full composition schema is enforced locally with Zod to avoid sending an overly complex provider schema. Malformed output gets bounded correction attempts, advancing through configured providers when available.
+4. The owner-scoped API supports retrieval, scene regeneration, validation, and editing. The editor displays the selected template, rationale, elements, and animation instructions as JSON. No HTML/CSS/JavaScript or executable animation code is accepted, and this phase does not render animation or fetch media.
+
+Ollama, Gemini, GroqCloud, OpenRouter, and mock selection is explicit. Provider failover is disabled unless an ordered fallback is configured; the Groq-to-Gemini chain tries Groq credentials in order before Gemini. The mock is visibly test-only. The script flow shares the existing BullMQ queue and database job model. If Redis enqueue fails, the API persists a failed job and returns `503`. A transactional outbox/reconciliation loop is still needed for process crashes between DB commit and Redis submission.
 
 ## Repository layout
 
@@ -34,8 +41,8 @@ apps/
   worker/src/{processors,queues,services,config}
 packages/
   database/{prisma,src}
-  ai-core/       (script workflow)
-  ai-providers/  (Ollama, Gemini, test mock)
+  ai-core/       (script and visual-planning workflows)
+  ai-providers/  (Gemini, GroqCloud, OpenRouter, optional Ollama, test mock)
   video-engine/  (planned)
   shared/src
   config/        (planned)
@@ -46,9 +53,9 @@ docs/
 ## Components and relationships
 
 - **Web:** React/Vite, React Router, TanStack Query, Tailwind CSS v4, and JavaScript-compatible shadcn component conventions. `/dashboard` requires a Clerk session when the public key is configured. Local development without Clerk uses a clearly identified local account.
-- **API:** Express 5 serves health/readiness, project/job routes, and authenticated script routes for generation, retrieval, project history, edits, regeneration, and approval. Zod validates environment and project input. Helmet, CORS, rate limiting, and Pino request logs are installed at the HTTP boundary. Clerk middleware plus `requireUser` are enabled in Clerk mode.
-- **Database:** PostgreSQL stores users, projects, generation jobs, generated scripts and ordered scenes, executions, assets, videos, YouTube connections, and publishing jobs. Prisma 6 `prisma-client-js` provides the JavaScript client.
-- **Queue/worker:** Shared queue names, retry defaults, and payload validation live in `packages/shared`. BullMQ retries failed jobs with exponential backoff. The worker has a reusable processor registry for the Phase 1 infrastructure check and Phase 2 script generation.
+- **API:** Express 5 serves health/readiness, project/job routes, and authenticated script and visual-composition routes. Private handlers scope script, scene, and composition operations to the caller. Zod validates requests. Helmet, CORS, rate limiting, and Pino request logs are installed at the HTTP boundary.
+- **Database:** PostgreSQL stores users, projects, generation jobs, generated scripts/scenes, JSON visual compositions, executions, assets, videos, YouTube connections, and publishing jobs. Prisma 6 `prisma-client-js` provides the JavaScript client.
+- **Queue/worker:** Shared queue names, retry defaults, and payload validation live in `packages/shared`. BullMQ retries failed jobs with exponential backoff. The worker registry handles infrastructure checks, script generation, and visual planning.
 - **Local infrastructure:** root `docker-compose.yml` starts PostgreSQL 17 and Redis 7 with persistent local volumes and health checks.
 
 ## Planned agent workflow

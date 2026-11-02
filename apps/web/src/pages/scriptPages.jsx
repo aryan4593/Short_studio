@@ -130,6 +130,150 @@ function JobProgress({ job, error }) {
   );
 }
 
+function VisualPlannerPanel({ request, scriptId, scenes }) {
+  const queryClient = useQueryClient();
+  const [visualStyleId, setVisualStyleId] = useState("colorful-educational");
+  const templatesQuery = useQuery({
+    queryKey: ["visual-templates", scriptId],
+    queryFn: async () => request(`/api/scripts/${scriptId}/visual-compositions/templates`),
+  });
+  const compositionsQuery = useQuery({
+    queryKey: ["visual-compositions", scriptId],
+    queryFn: async () => request(`/api/scripts/${scriptId}/visual-compositions`),
+    refetchInterval: (query) =>
+      query.state.data?.compositions?.some((item) => ["QUEUED", "GENERATING"].includes(item.status))
+        ? 1_500
+        : false,
+  });
+  const generateMutation = useMutation({
+    mutationFn: async () =>
+      request(`/api/scripts/${scriptId}/visual-compositions/generate`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: { visualStyleId },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["visual-compositions", scriptId] }),
+  });
+  const regenerateMutation = useMutation({
+    mutationFn: async (sceneId) =>
+      request(`/api/scripts/${scriptId}/visual-compositions/scenes/${sceneId}/regenerate`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["visual-compositions", scriptId] }),
+  });
+
+  const compositions = compositionsQuery.data?.compositions ?? [];
+  const byScene = new Map(compositions.map((item) => [item.scriptSceneId, item]));
+  const active = compositions.some((item) => ["QUEUED", "GENERATING"].includes(item.status));
+  return (
+    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-100">Visual compositions</h2>
+          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+            Plan reusable visual elements for each scene. This creates structured composition data;
+            it does not render animation or fetch media.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Visual style"
+            className="rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3 py-2 text-xs text-zinc-200"
+            value={visualStyleId}
+            onChange={(event) => setVisualStyleId(event.target.value)}
+            disabled={active}
+          >
+            {(templatesQuery.data?.styles ?? []).map((style) => (
+              <option key={style.id} value={style.id}>
+                {style.id}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            className="h-9"
+            disabled={active || generateMutation.isPending || templatesQuery.isLoading}
+            onClick={() => generateMutation.mutate()}
+          >
+            {active || generateMutation.isPending ? (
+              <LoaderCircle size={14} className="animate-spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            {compositions.length ? "Generate all scenes" : "Plan visuals"}
+          </Button>
+        </div>
+      </div>
+      <ErrorMessage>
+        {templatesQuery.error?.message ??
+          compositionsQuery.error?.message ??
+          generateMutation.error?.message}
+      </ErrorMessage>
+      {templatesQuery.data?.templates?.length > 0 && (
+        <p className="text-[10px] text-zinc-600">
+          {templatesQuery.data.templates.length} templates ·{" "}
+          {templatesQuery.data.categories.join(" · ")}
+        </p>
+      )}
+      <div className="space-y-3">
+        {scenes.map((scene) => {
+          const record = byScene.get(scene.id);
+          const composition = record?.composition;
+          return (
+            <article
+              key={scene.id}
+              className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-semibold text-violet-200">
+                    Scene {scene.sceneNumber}
+                  </h3>
+                  <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[9px] uppercase tracking-wide text-zinc-500">
+                    {record?.status?.toLowerCase() ?? "not planned"}
+                  </span>
+                </div>
+                {record && (
+                  <Button
+                    type="button"
+                    className="h-8 px-3 text-[10px]"
+                    disabled={active || regenerateMutation.isPending}
+                    onClick={() => regenerateMutation.mutate(scene.id)}
+                  >
+                    {regenerateMutation.isPending && regenerateMutation.variables === scene.id ? (
+                      <LoaderCircle size={12} className="animate-spin" />
+                    ) : (
+                      <Sparkles size={12} />
+                    )}
+                    Regenerate scene
+                  </Button>
+                )}
+              </div>
+              {record?.generationError && (
+                <p role="alert" className="mt-3 text-xs text-rose-300">
+                  {record.generationError}
+                </p>
+              )}
+              {composition && (
+                <>
+                  <div className="mt-3 text-[11px] text-zinc-400">
+                    <strong className="text-zinc-200">{composition.templateId}</strong>
+                    <span className="ml-2">{composition.selectionRationale}</span>
+                  </div>
+                  <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-white/[0.05] bg-black/20 p-3 text-[10px] leading-relaxed text-zinc-400">
+                    <code>{JSON.stringify(composition, null, 2)}</code>
+                  </pre>
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 const initialConfig = {
   targetDuration: 45,
   language: "English",
@@ -780,6 +924,10 @@ export function ScriptEditorPage({ getToken }) {
           </div>
         </section>
 
+        {locked && (
+          <VisualPlannerPanel request={request} scriptId={scriptId} scenes={query.data.scenes} />
+        )}
+
         <ErrorMessage>
           {saveMutation.error?.message ??
             approveMutation.error?.message ??
@@ -837,7 +985,16 @@ function editableFields(draft) {
     totalDuration: draft.totalDuration,
     language: draft.language,
     narration: draft.narration,
-    scenes: draft.scenes,
+    scenes: draft.scenes.map(
+      ({ sceneNumber, duration, narration, visualDescription, mood, transition }) => ({
+        sceneNumber,
+        duration,
+        narration,
+        visualDescription,
+        mood,
+        transition,
+      }),
+    ),
     callToAction: draft.callToAction,
     description: draft.description,
     hashtags: draft.hashtags,

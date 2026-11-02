@@ -45,59 +45,69 @@ enum GeneratedScriptStatus {
   APPROVED
 }
 
+enum VisualCompositionStatus {
+  QUEUED
+  GENERATING
+  READY
+  FAILED
+}
+
 model User {
-  id               String            @id // Clerk user ID
-  email            String?           @unique
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  projects         Project[]
-  generationJobs   GenerationJob[]
-  youtubeAccounts  YouTubeAccount[]
-  publishingJobs   PublishingJob[]
-  generatedScripts GeneratedScript[]
+  id                 String              @id // Clerk user ID
+  email              String?             @unique
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  projects           Project[]
+  generationJobs     GenerationJob[]
+  youtubeAccounts    YouTubeAccount[]
+  publishingJobs     PublishingJob[]
+  generatedScripts   GeneratedScript[]
+  visualCompositions VisualComposition[]
 
   @@index([createdAt])
 }
 
 model Project {
-  id               String            @id @default(cuid())
-  userId           String
-  title            String
-  prompt           String            @db.Text
-  status           ProjectStatus     @default(DRAFT)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  generationJobs   GenerationJob[]
-  assets           GeneratedAsset[]
-  videos           Video[]
-  generatedScripts GeneratedScript[]
+  id                 String              @id @default(cuid())
+  userId             String
+  title              String
+  prompt             String              @db.Text
+  status             ProjectStatus       @default(DRAFT)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  generationJobs     GenerationJob[]
+  assets             GeneratedAsset[]
+  videos             Video[]
+  generatedScripts   GeneratedScript[]
+  visualCompositions VisualComposition[]
 
   @@index([userId, updatedAt])
   @@index([status, updatedAt])
 }
 
 model GenerationJob {
-  id              String           @id @default(cuid())
-  userId          String
-  projectId       String
-  status          JobStatus        @default(QUEUED)
-  currentStage    String?
-  progress        Int              @default(0)
-  input           Json
-  result          Json?
-  errorCode       String?
-  errorMessage    String?          @db.Text
-  idempotencyKey  String
-  attempts        Int              @default(0)
-  startedAt       DateTime?
-  finishedAt      DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  executions      AgentExecution[]
-  generatedScript GeneratedScript?
+  id                 String              @id @default(cuid())
+  userId             String
+  projectId          String
+  status             JobStatus           @default(QUEUED)
+  currentStage       String?
+  progress           Int                 @default(0)
+  input              Json
+  result             Json?
+  errorCode          String?
+  errorMessage       String?             @db.Text
+  idempotencyKey     String
+  attempts           Int                 @default(0)
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project            Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  executions         AgentExecution[]
+  generatedScript    GeneratedScript?
+  visualCompositions VisualComposition[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, status, createdAt])
@@ -106,49 +116,77 @@ model GenerationJob {
 }
 
 model GeneratedScript {
-  id              String                @id @default(cuid())
-  userId          String
-  projectId       String
-  generationJobId String                @unique
-  originalPrompt  String                @db.Text
-  configuration   Json
-  title           String
-  hook            String                @db.Text
-  totalDuration   Int
-  language        String
-  narration       String                @db.Text
-  callToAction    String                @default("") @db.Text
-  description     String                @db.Text
-  hashtags        String[]              @default([])
-  provider        String
-  modelName       String
-  status          GeneratedScriptStatus @default(DRAFT)
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
-  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project         Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  generationJob   GenerationJob         @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
-  scenes          ScriptScene[]
+  id                 String                @id @default(cuid())
+  userId             String
+  projectId          String
+  generationJobId    String                @unique
+  originalPrompt     String                @db.Text
+  configuration      Json
+  title              String
+  hook               String                @db.Text
+  totalDuration      Int
+  language           String
+  narration          String                @db.Text
+  callToAction       String                @default("") @db.Text
+  description        String                @db.Text
+  hashtags           String[]              @default([])
+  provider           String
+  modelName          String
+  status             GeneratedScriptStatus @default(DRAFT)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  user               User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project            Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generationJob      GenerationJob         @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
+  scenes             ScriptScene[]
+  visualCompositions VisualComposition[]
 
   @@index([userId, createdAt])
   @@index([projectId, status, createdAt])
 }
 
 model ScriptScene {
-  id                String          @id @default(cuid())
+  id                String             @id @default(cuid())
   generatedScriptId String
   sceneNumber       Int
   duration          Int
-  narration         String          @db.Text
-  visualDescription String          @db.Text
+  narration         String             @db.Text
+  visualDescription String             @db.Text
   mood              String
   transition        String
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
-  generatedScript   GeneratedScript @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  generatedScript   GeneratedScript    @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+  visualComposition VisualComposition?
 
   @@unique([generatedScriptId, sceneNumber])
   @@index([generatedScriptId, sceneNumber])
+}
+
+model VisualComposition {
+  id                String                  @id @default(cuid())
+  userId            String
+  projectId         String
+  generatedScriptId String
+  scriptSceneId     String                  @unique
+  generationJobId   String?
+  schemaVersion     String                  @default("1.0")
+  templateId        String?
+  status            VisualCompositionStatus @default(QUEUED)
+  composition       Json?
+  generationError   String?                 @db.Text
+  generatedAt       DateTime?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project           Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generatedScript   GeneratedScript         @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+  scriptScene       ScriptScene             @relation(fields: [scriptSceneId], references: [id], onDelete: Cascade)
+  generationJob     GenerationJob?          @relation(fields: [generationJobId], references: [id], onDelete: SetNull)
+
+  @@index([userId, generatedScriptId, status])
+  @@index([projectId, updatedAt])
+  @@index([generationJobId])
 }
 
 model AgentExecution {

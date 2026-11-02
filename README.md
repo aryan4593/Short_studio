@@ -1,6 +1,6 @@
 # Agentic AI YouTube Shorts Studio
 
-A production-oriented foundation for a SaaS that will turn a prompt into a reviewed YouTube Short. **Phases 1 and 2 are implemented:** a JavaScript monorepo, Clerk-protected dashboard/API, PostgreSQL/Prisma persistence, Redis/BullMQ workers, and asynchronous script generation with Gemini, GroqCloud, OpenRouter, optional Ollama, or an explicitly selected test-only mock. A deterministic prompt optimization pass creates a structured creative brief and scene arc before generation without adding a second model call. Users can generate, edit, regenerate, and approve script drafts. Media generation/rendering and YouTube publishing remain future phases.
+A production-oriented foundation for a SaaS that will turn a prompt into a reviewed YouTube Short. **Phases 1, 2, and 3A are implemented:** a JavaScript monorepo, authenticated dashboard/API, PostgreSQL/Prisma persistence, Redis/BullMQ workers, asynchronous script generation, and provider-independent visual planning. LLM selection supports Gemini, GroqCloud, OpenRouter, optional Ollama, or an explicitly selected test-only mock. Visual planning creates validated structured compositions from a registered template set; it does not generate executable animation code or render media. Media sourcing, animation components, rendering, and publishing remain future phases.
 
 ## Architecture
 
@@ -24,8 +24,8 @@ apps/
   worker/              BullMQ worker and reusable processor registry
 packages/
   database/            Prisma schema and JavaScript client singleton
-  ai-core/             script prompts, schemas, workflow, deterministic quality checks
-  ai-providers/        Ollama, Gemini, and visibly test-only mock adapters
+  ai-core/             script and visual planning workflows, Zod composition schema, template/style registries
+  ai-providers/        Gemini, GroqCloud, OpenRouter, optional Ollama, and visibly test-only mock adapters
   video-engine/        reserved for rendering and storage adapters
   shared/              shared queue names and job defaults
   config/              reserved for shared configuration
@@ -44,17 +44,20 @@ docs/                  architecture, API, database, development, decisions, logs
 - [x] Add project creation, idempotency-key handling, Redis/BullMQ submission with retry defaults, database-backed job status, and a separate worker processor.
 - [x] Add an end-to-end API→queue→worker→database smoke script; no AI provider is invoked.
 - [x] Add shared ESLint and Prettier configurations.
-- [x] Add provider-independent Ollama/Gemini/mock LLM adapters; use explicit provider selection with no silent fallback.
+- [x] Add provider-independent Ollama/Gemini/GroqCloud/OpenRouter/mock adapters; explicit fallback chains run only when configured.
 - [x] Add Zod-validated script generation, deterministic word-timing checks, and a single correction attempt.
 - [x] Add deterministic prompt optimization that translates the validated request into a structured creative brief and scene arc without an extra provider call.
 - [x] Persist generated scripts/scenes, generation metadata, provider/model, and draft/approved state through Prisma migrations.
 - [x] Add owner-scoped generation, retrieval, project history, edit, regenerate, and approve REST endpoints.
 - [x] Add script configuration, job progress, scene editor, save, regenerate, and approval screens.
 - [x] Add provider/workflow/API/worker unit tests and a DB/Redis-backed end-to-end integration test.
+- [x] Add Phase 3A visual composition schemas, extensible template/style registries, provider-independent planner, and Gemini structured-output support.
+- [x] Persist owner-scoped visual plans asynchronously and allow independent scene regeneration and composition validation/editing.
+- [x] Add the composition inspection UI, mocked planner/provider/worker/API tests, and Phase 3A documentation.
 
 ### Future phases (not implemented)
 
-- [ ] **Phase 3 — Media generation:** add image, licensed-stock, video, Piper TTS, transcription, and subtitle adapters; verify each provider's production pricing and terms.
+- [ ] **Phase 3B — Media generation:** add image, licensed-stock, video, Piper TTS, transcription, and subtitle adapters; verify each provider's production pricing and terms.
 - [ ] **Phase 4 — Video rendering:** add local storage abstraction and FFmpeg scene composition, vertical 1080×1920/30 FPS H.264/AAC output, synchronized subtitles, licensed background music, and deterministic quality checks.
 - [ ] **Phase 5 — YouTube publishing:** add Google OAuth with encrypted tokens, channel management, approval, resumable upload, scheduling, and upload status tracking using the official YouTube Data API.
 - [ ] **Phase 6 — Production hardening:** add automated unit/integration/e2e coverage, monitoring, security and load reviews, recovery drills, deployment, managed storage, and horizontal worker scaling.
@@ -81,35 +84,39 @@ Stop services with `docker compose down`. Add `-v` only when you intend to remov
 
 ## Environment variables
 
-| Variable                                 | Purpose                                                                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                               | Runtime environment; use `development` locally.                                                                                       |
-| `LOG_LEVEL`                              | Pino structured log level; defaults to `info`.                                                                                        |
-| `API_PORT`                               | Express port; defaults to `4000`.                                                                                                     |
-| `MAX_PROJECT_PROMPT_LENGTH`              | Server-side prompt limit; defaults to 2,000 characters.                                                                               |
-| `CORS_ORIGIN`                            | Allowed browser origin; defaults to `http://localhost:5173`.                                                                          |
-| `AUTH_MODE`                              | `development` disables Clerk middleware locally; `clerk` enables it. Production requires `clerk`.                                     |
-| `CLERK_PUBLISHABLE_KEY`                  | Public Clerk key read by the Express middleware.                                                                                      |
-| `CLERK_SECRET_KEY`                       | Server-only Clerk secret. Never expose it through a `VITE_` variable.                                                                 |
-| `VITE_CLERK_PUBLISHABLE_KEY`             | Optional public key enabling Clerk UI in the web app.                                                                                 |
-| `VITE_API_URL`                           | API origin used by the web app; defaults to `http://localhost:4000`.                                                                  |
-| `DATABASE_URL`                           | PostgreSQL connection URL.                                                                                                            |
-| `REDIS_URL`                              | Redis connection URL.                                                                                                                 |
-| `WORKER_CONCURRENCY`                     | Worker concurrency, 1–32; defaults to 2.                                                                                              |
-| `LLM_PROVIDER`                           | Explicit provider selection: `gemini` (default), `groq`, `openrouter`, `ollama`, or `mock`. Failures never trigger provider fallback. |
-| `OLLAMA_BASE_URL`                        | Local Ollama API URL; defaults to `http://localhost:11434`.                                                                           |
-| `OLLAMA_MODEL`                           | Required Ollama model name, configured by the operator. `.env.example` shows `qwen2.5:7b`.                                            |
-| `GEMINI_API_KEY`                         | Optional server-only Google AI API key, required only when `LLM_PROVIDER=gemini`.                                                     |
-| `GEMINI_MODEL`                           | Gemini model name, configured by the operator. `.env.example` shows `gemini-2.5-flash`.                                               |
-| `GROQ_API_KEY`, `GROQ_MODEL`             | Server-only GroqCloud key and model; required when selected.                                                                          |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Server-only OpenRouter key and model; required when selected.                                                                         |
-| `LLM_TIMEOUT_MS`                         | Provider request timeout, 1,000–300,000 ms; defaults to 120,000.                                                                      |
-| `LLM_MAX_RETRIES`                        | Retries for HTTP 429/5xx and timeouts, 0–5; defaults to 2.                                                                            |
-| `LLM_RETRY_BASE_DELAY_MS`                | Exponential backoff base delay; defaults to 250 ms.                                                                                   |
-| `SCRIPT_WORDS_PER_MINUTE`                | Approximate voiceover pacing for quality checks; defaults to 145.                                                                     |
-| `SMOKE_TEST_BEARER_TOKEN`                | Optional short-lived Clerk token used only by the smoke script when Clerk auth is enabled.                                            |
-| `API_BASE_URL`                           | Optional API origin for the smoke script; defaults to `http://localhost:4000`.                                                        |
-| `OAUTH_TOKEN_ENCRYPTION_KEY`             | Reserved for OAuth token encryption in the publishing phase; never commit a real key.                                                 |
+| Variable                                       | Purpose                                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`                                     | Runtime environment; use `development` locally.                                                                                                                          |
+| `LOG_LEVEL`                                    | Pino structured log level; defaults to `info`.                                                                                                                           |
+| `API_PORT`                                     | Express port; defaults to `4000`.                                                                                                                                        |
+| `MAX_PROJECT_PROMPT_LENGTH`                    | Server-side prompt limit; defaults to 2,000 characters.                                                                                                                  |
+| `CORS_ORIGIN`                                  | Allowed browser origin; defaults to `http://localhost:5173`.                                                                                                             |
+| `AUTH_MODE`                                    | `development` disables Clerk middleware locally; `clerk` enables it. Production requires `clerk`.                                                                        |
+| `CLERK_PUBLISHABLE_KEY`                        | Public Clerk key read by the Express middleware.                                                                                                                         |
+| `CLERK_SECRET_KEY`                             | Server-only Clerk secret. Never expose it through a `VITE_` variable.                                                                                                    |
+| `VITE_CLERK_PUBLISHABLE_KEY`                   | Optional public key enabling Clerk UI in the web app.                                                                                                                    |
+| `VITE_API_URL`                                 | API origin used by the web app; defaults to `http://localhost:4000`.                                                                                                     |
+| `DATABASE_URL`                                 | PostgreSQL connection URL.                                                                                                                                               |
+| `REDIS_URL`                                    | Redis connection URL.                                                                                                                                                    |
+| `WORKER_CONCURRENCY`                           | Worker concurrency, 1–32; defaults to 1 to limit overlapping provider requests.                                                                                          |
+| `LLM_PROVIDER`                                 | Explicit primary provider selection: `gemini` (default), `groq`, `openrouter`, `ollama`, or `mock`.                                                                      |
+| `LLM_FALLBACK_PROVIDER`                        | Optional configured fallback; `gemini` enables Groq key 1 → Groq key 2 → Gemini. Defaults to `none`.                                                                     |
+| `OLLAMA_BASE_URL`                              | Local Ollama API URL; defaults to `http://localhost:11434`.                                                                                                              |
+| `OLLAMA_MODEL`                                 | Required Ollama model name, configured by the operator. `.env.example` shows `qwen2.5:7b`.                                                                               |
+| `GEMINI_API_KEY`                               | Server-only Google AI API key, required when Gemini is primary or configured as Groq fallback.                                                                           |
+| `GEMINI_MODEL`                                 | Gemini model name, configured by the operator. `.env.example` shows `gemini-3.8-flash`.                                                                                  |
+| `GEMINI_THINKING_LEVEL`                        | Gemini 3 reasoning depth: `low`, `medium`, or `high`; defaults to `low` to reduce latency.                                                                               |
+| `GROQ_API_KEY`, `GROQ_API_KEY_2`, `GROQ_MODEL` | Server-only GroqCloud keys and model; both keys are required for the configured Groq-to-Gemini chain.                                                                    |
+| `GROQ_MODEL_2`                                 | Optional model for `GROQ_API_KEY_2`; defaults to `GROQ_MODEL`.                                                                                                           |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`       | Server-only OpenRouter key and model; required when selected.                                                                                                            |
+| `LLM_TIMEOUT_MS`                               | Provider request timeout, 1,000–300,000 ms; defaults to 60,000.                                                                                                          |
+| `LLM_MAX_RETRIES`                              | Retries per provider for HTTP 429/5xx and timeouts, 0–5; Groq configuration retries a rate-limited key once after its reported cooldown before trying the next provider. |
+| `LLM_RETRY_BASE_DELAY_MS`                      | Exponential backoff base delay; defaults to 250 ms.                                                                                                                      |
+| `LLM_MIN_REQUEST_INTERVAL_MS`                  | Minimum spacing between provider HTTP requests per worker process; defaults to 2,000 ms.                                                                                 |
+| `SCRIPT_WORDS_PER_MINUTE`                      | Approximate voiceover pacing for quality checks; defaults to 145.                                                                                                        |
+| `SMOKE_TEST_BEARER_TOKEN`                      | Optional short-lived Clerk token used only by the smoke script when Clerk auth is enabled.                                                                               |
+| `API_BASE_URL`                                 | Optional API origin for the smoke script; defaults to `http://localhost:4000`.                                                                                           |
+| `OAUTH_TOKEN_ENCRYPTION_KEY`                   | Reserved for OAuth token encryption in the publishing phase; never commit a real key.                                                                                    |
 
 The `.env.example` database credentials are local-only Docker defaults. Production credentials belong in a secret manager, never in source control. No free production access to AI, media, or publishing services is assumed.
 

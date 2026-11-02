@@ -5,15 +5,19 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 ## Pending
 
 - [ ] **P2 — Verify hosted Clerk auth and cross-account isolation.** Dependencies: Clerk development keys and a running local stack.
-- [ ] **P2 — Implement Phase 3 media providers/TTS.** Dependencies: Phase 2 complete; provider pricing and licensing review.
+- [ ] **P2 — Implement Phase 3B media providers/TTS.** Dependencies: Phase 3A visual plan complete; provider pricing and licensing review.
 - [ ] **P3 — Decide production deployment, storage, OAuth encryption/key rotation, observability, and retention policies.** Dependencies: deployment and product requirements.
 
 ## In progress
 
-- [ ] **P1 — Run Phase 2 DB/Redis integration verification locally.** Dependencies: PostgreSQL and Redis running, Phase 2 migration applied. `npm test`, lint, formatting, build, Prisma generation, and schema validation already pass in the workspace.
+None.
 
 ## Completed
 
+- [x] **P1 — Debug and fix live visual-planning failures.** Dependencies: User-reported Gemini 503/timeouts and Groq rate limits. Root causes verified: stale Gemini-only worker config, full-script request above Groq's 8,000 TPM limit, and requests continuing without honoring rate-limit cooldowns. Make development `.env` authoritative in worker config; generate scenes sequentially, persist partial success, rotate Groq credentials per scene, honor provider cooldowns on bounded retries, and normalize unsupported decorative template elements before strict validation. Live API/queue verification completed all six scenes, each READY; editor route returned HTTP 200. Focused provider, planner and worker tests passed.
+- [x] **P1 — Pace LLM requests and alternate Groq keys.** Dependencies: User-reported 503s/rate limits. Add configurable inter-request spacing, round-robin starting Groq credentials, optional second Groq model, safe route labels in worker logs, and safe effective-config startup logging. Syntax/format checks and live Groq key rotation/planner diagnostics passed.
+- [x] **P1 — Configure explicit Groq key and Gemini failover.** Dependencies: User-selected provider order. Try Groq key 1, Groq key 2, then Gemini; keep credentials worker-side and make per-provider retries configurable.
+- [x] **P1 — Reduce Gemini latency and retry amplification.** Dependencies: Gemini 429/slow-job reports. Default Gemini 3 thinking to low, serialize worker jobs by default, and prevent BullMQ from repeating a provider request after its bounded provider retries are exhausted. Local configuration updated; automated and live provider verification not run.
 - [x] **P2 — Establish persistent cross-agent project context.** Dependencies: None.
 - [x] **P1 — Implement the Phase 1 JavaScript monorepo foundation.** Dependencies: None. Includes dashboard/project creation, Clerk wiring, owner-scoped API, Prisma persistence, PostgreSQL/Redis Compose, BullMQ submission, worker processor, and smoke script.
 
@@ -23,6 +27,8 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 - [x] **P2 — Prevent model hashtag formatting from failing script validation.** Dependencies: Phase 2 generation workflow. Normalize generated hashtag syntax before schema validation and reinforce the constraint in provider prompts/schema.
 - [x] **P2 — Add a deterministic prompt optimization layer.** Dependencies: Phase 2 script generation. Convert validated request settings into a creative brief and scene arc before provider invocation, with no additional model call.
 - [x] **P1 — Fix Gemini structured-output schema rejection.** Dependencies: Gemini API 400 investigation. Omit unsupported regex schema constraints from provider payload while retaining local validation and normalization.
+- [x] **P1 — Implement Phase 3A visual planner and composition schema.** Dependencies: Phase 2 script/provider foundation. Includes strict versioned Zod composition validation, extensible general-purpose template/style registries, Gemini-compatible structured output, async BullMQ generation, owner-scoped APIs, Prisma persistence, scene-specific regeneration, editor inspection UI, mocked tests, and applied additive migration.
+- [x] **P1 — Verify Phase 3A persistence and regeneration.** Dependencies: local PostgreSQL/Redis. `npm test`, lint, formatting, build, Prisma validation/generation, and DB/Redis-backed Phase 2/3A integration tests pass.
 
 ## Blocked
 

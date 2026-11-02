@@ -2,25 +2,36 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config({ path: fileURLToPath(new URL("../../../../.env", import.meta.url)) });
+dotenv.config({
+  path: fileURLToPath(new URL("../../../../.env", import.meta.url)),
+  // In local development the root .env is the configured source of truth.
+  // This prevents stale shell exports (for example LLM_PROVIDER=gemini) from
+  // silently selecting a different provider than the one the developer set.
+  override: process.env.NODE_ENV !== "production",
+});
 
 export const workerConfig = z
   .object({
     redisUrl: z.string().url().default("redis://localhost:6379"),
     logLevel: z.string().default("info"),
-    concurrency: z.coerce.number().int().min(1).max(32).default(2),
+    concurrency: z.coerce.number().int().min(1).max(32).default(1),
     llmProvider: z.enum(["ollama", "gemini", "groq", "openrouter", "mock"]).default("gemini"),
+    llmFallbackProvider: z.enum(["none", "gemini"]).default("none"),
     ollamaBaseUrl: z.string().url().default("http://localhost:11434"),
     ollamaModel: z.string().trim().min(1).optional(),
     geminiApiKey: z.string().trim().min(1).optional(),
-    geminiModel: z.string().trim().min(1).default("gemini-2.5-flash"),
+    geminiModel: z.string().trim().min(1).default("gemini-3.8-flash"),
+    geminiThinkingLevel: z.enum(["low", "medium", "high"]).default("low"),
     groqApiKey: z.string().trim().min(1).optional(),
+    groqApiKey2: z.string().trim().min(1).optional(),
     groqModel: z.string().trim().min(1).optional(),
+    groqModel2: z.string().trim().min(1).optional(),
     openrouterApiKey: z.string().trim().min(1).optional(),
     openrouterModel: z.string().trim().min(1).optional(),
     llmMaxRetries: z.coerce.number().int().min(0).max(5).default(2),
     llmRetryBaseDelayMs: z.coerce.number().int().min(10).max(10_000).default(250),
-    llmTimeoutMs: z.coerce.number().int().min(1_000).max(300_000).default(120_000),
+    llmMinRequestIntervalMs: z.coerce.number().int().min(0).max(60_000).default(2_000),
+    llmTimeoutMs: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
     scriptWordsPerMinute: z.coerce.number().int().min(60).max(240).default(145),
   })
   .superRefine((config, ctx) => {
@@ -44,6 +55,36 @@ export const workerConfig = z
         message: "GROQ_MODEL is required when LLM_PROVIDER=groq.",
       });
     }
+    if (config.groqModel2 && !config.groqApiKey2) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["groqModel2"],
+        message: "GROQ_MODEL_2 requires GROQ_API_KEY_2.",
+      });
+    }
+    if (config.llmFallbackProvider === "gemini") {
+      if (config.llmProvider !== "groq") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["llmFallbackProvider"],
+          message: "LLM_FALLBACK_PROVIDER=gemini is supported with LLM_PROVIDER=groq.",
+        });
+      }
+      if (!config.groqApiKey2) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["groqApiKey2"],
+          message: "GROQ_API_KEY_2 is required for the Groq-to-Gemini fallback chain.",
+        });
+      }
+      if (!config.geminiApiKey) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["geminiApiKey"],
+          message: "GEMINI_API_KEY is required when LLM_FALLBACK_PROVIDER=gemini.",
+        });
+      }
+    }
     if (config.llmProvider === "openrouter" && !config.openrouterModel) {
       ctx.addIssue({
         code: "custom",
@@ -57,16 +98,21 @@ export const workerConfig = z
     logLevel: process.env.LOG_LEVEL,
     concurrency: process.env.WORKER_CONCURRENCY,
     llmProvider: process.env.LLM_PROVIDER,
+    llmFallbackProvider: process.env.LLM_FALLBACK_PROVIDER,
     ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
     ollamaModel: process.env.OLLAMA_MODEL || undefined,
     geminiApiKey: process.env.GEMINI_API_KEY || undefined,
     geminiModel: process.env.GEMINI_MODEL || undefined,
+    geminiThinkingLevel: process.env.GEMINI_THINKING_LEVEL,
     groqApiKey: process.env.GROQ_API_KEY || undefined,
+    groqApiKey2: process.env.GROQ_API_KEY_2 || undefined,
     groqModel: process.env.GROQ_MODEL,
+    groqModel2: process.env.GROQ_MODEL_2 || undefined,
     openrouterApiKey: process.env.OPENROUTER_API_KEY || undefined,
     openrouterModel: process.env.OPENROUTER_MODEL,
     llmMaxRetries: process.env.LLM_MAX_RETRIES,
     llmRetryBaseDelayMs: process.env.LLM_RETRY_BASE_DELAY_MS,
+    llmMinRequestIntervalMs: process.env.LLM_MIN_REQUEST_INTERVAL_MS,
     llmTimeoutMs: process.env.LLM_TIMEOUT_MS,
     scriptWordsPerMinute: process.env.SCRIPT_WORDS_PER_MINUTE,
   });

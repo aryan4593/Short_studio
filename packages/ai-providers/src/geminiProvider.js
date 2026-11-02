@@ -16,12 +16,13 @@ function toGeminiSchema(schema) {
     "properties",
     "required",
     "anyOf",
+    "oneOf",
   ]);
   return Object.fromEntries(
     Object.entries(schema)
       .filter(([key]) => supported.has(key))
       .map(([key, value]) => [
-        key,
+        key === "oneOf" ? "anyOf" : key,
         key === "properties" && value && typeof value === "object" && !Array.isArray(value)
           ? Object.fromEntries(
               Object.entries(value).map(([propertyName, propertySchema]) => [
@@ -36,11 +37,19 @@ function toGeminiSchema(schema) {
 
 /** @implements {import('./contract.js').LLMProvider} */
 export class GeminiProvider {
-  constructor({ apiKey, model, timeoutMs = 120_000, fetchFn = fetch, retryOptions }) {
+  constructor({
+    apiKey,
+    model,
+    thinkingLevel = "low",
+    timeoutMs = 120_000,
+    fetchFn = fetch,
+    retryOptions,
+  }) {
     if (!apiKey) throw new Error("GEMINI_API_KEY must be configured when LLM_PROVIDER=gemini.");
     if (!model) throw new Error("GEMINI_MODEL must be configured when LLM_PROVIDER=gemini.");
     this.apiKey = apiKey;
     this.model = model;
+    this.thinkingLevel = thinkingLevel;
     this.timeoutMs = timeoutMs;
     this.fetchFn = fetchFn;
     this.retryOptions = retryOptions;
@@ -61,10 +70,13 @@ export class GeminiProvider {
         body: JSON.stringify({
           ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
           contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-          ...(structured
+          ...(structured || this.model.startsWith("gemini-3.")
             ? {
                 generationConfig: {
-                  responseMimeType: "application/json",
+                  ...(structured ? { responseMimeType: "application/json" } : {}),
+                  ...(this.model.startsWith("gemini-3.")
+                    ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } }
+                    : {}),
                   ...(jsonSchema ? { responseSchema: toGeminiSchema(jsonSchema) } : {}),
                 },
               }

@@ -4,9 +4,27 @@ Update this document when work starts, pauses, or finishes so another agent can 
 
 ## Current objective
 
-Finish local verification for Phase 2 asynchronous AI script generation and preserve the existing workflow. Do not start Phase 3 media generation.
+Implement Phase 3A visual planning and composition schema on top of the existing Phase 1/2 architecture. Do not implement rendering, media providers, voice, subtitles, or publishing.
 
-## Latest debugging result
+## Current work
+
+- Fixed live visual-planning failures. The local worker now loads root `.env` as authoritative in development (production environment variables retain precedence), and logs safe effective provider settings. Full-script composition generation now calls the planner sequentially per scene, reuses continuity metadata, persists each finished scene, and starts a fresh round-robin Groq key chain per scene. Groq 429 retries honor `Retry-After` and cooldowns reported in the error body. Decorative elements unsupported by their selected template are removed before strict final validation; manual composition validation remains strict.
+- Fixed the visual planner's underspecified Gemini JSON contract after a job returned invalid nested fields (`background.style`, `asset.src`, `animation.type`, and camera aliases). The prompt now includes exact nested field shapes, enum choices, and a schema-valid composition example; strict Zod validation remains unchanged. For a configured provider chain, schema-invalid outputs advance to the next provider on a bounded correction call. Syntax/format checks passed; tests and live generation were not run.
+- Confirmed live root causes from persisted jobs and provider responses: the earlier worker selected Gemini-only and Gemini returned 503/timeouts; after starting the corrected worker, Groq reported the all-scenes request at 8,490–9,307 tokens against an 8,000 TPM limit, and sequential generation later reached per-key TPM cooldowns. Local `LLM_MAX_RETRIES=1` now waits for the provider cooldown once before failing over. A live six-scene script was completed and validated through the API; all six compositions are READY and the editor route returns HTTP 200.
+
+- Reduced Gemini latency and retry amplification after user-reported 429 delays: Gemini 3 defaults to low thinking, worker concurrency defaults to one, and exhausted provider errors no longer trigger another whole-job BullMQ retry. Local `.env` now sets these values explicitly. Restart the worker before evaluating; automated tests and live generation were not run for this adjustment.
+- Phase 3A Visual Planner and Composition Schema is implemented. Strict schemas, extensible template/style registries, provider-independent planning, owner-scoped API, asynchronous worker persistence, UI inspection/regeneration, and mocked tests are in place.
+- The additive `20261102000200_visual_compositions` migration was verified as the only pending migration and applied to the configured local database.
+
+## Phase 3A verification result
+
+- The full composition schema serialized to about 74 KB with deeply repeated element/animation unions, which can trigger Gemini 3.8 structured-schema complexity errors. Visual planning now uses Gemini JSON mode with a compact prompt contract and strict local Zod validation; composition schemas are not sent to the provider.
+- The planner validates registered template/style IDs, per-template config, strict element/animation fields, scene IDs/durations, continuity style, and consecutive-template repetition rationale. Invalid responses receive bounded repair attempts; a configured provider chain advances between responses. Provider HTTP failures pass through after provider retries/failover.
+- All private visual composition endpoints are mounted behind `requireUser` and scope operations by owner/script/scene. Scene regeneration schedules only the target scene and reuses available continuity/style metadata.
+- `npm test`, `npm run lint`, `npm run format:check`, `npm run build`, Prisma generation/schema validation, and `npm run test:integration` passed. The integration suite exercised HTTP→BullMQ→mock LLM→PostgreSQL for Phase 2 and actual Phase 3A composition persistence, retrieval, and isolated scene regeneration. No paid API calls were made.
+- Latest debugging checks: `node --test` passed the visual planner, worker processor, and provider test files (including a mocked 429 cooldown test); syntax checks passed. Live API job chain generated all six saved, schema-valid compositions: `IconAnimation`, `TitleReveal`, `IconAnimation`, `ProcessFlow`, `IconAnimation`, and `ClosingCTA`. The editor route at `http://localhost:5173/scripts/cmvz511hu0001nbcu2q60tyab` returned HTTP 200. Groq was used; Gemini was not needed for the successful scene regenerations.
+
+## Prior Phase 2 debugging notes
 
 - Queried the user's reported local job `cmvz2x4rx0001nbxx7x6f7mhh`: it was `FAILED` with `SCRIPT_GENERATION_INVALID`, because Gemini returned invalid hashtag syntax after the one correction attempt. API readiness was healthy (`database=ok`, `redis=ok`). The workflow now normalizes generated hashtags deterministically before schema validation and the Gemini schema/prompt now include the format rule. The failed job itself remains failed; the user must submit a new generation request to exercise the code change.
 - New job `cmvz3ksc20001nbdupy2u4jjs` is `ACTIVE` with DB progress 10 and no error as of 2026-11-02 10:13 UTC, about 3m47s after starting. API/DB/Redis are healthy. Process inspection found two dev stacks: one older stack is suspended; the newer stack owns ports 4000/5173 and has a live worker. The configured provider request timeout is 120s with two retries, so a slow/hung provider request can keep the job active for up to six minutes per generation pass. Progress updates during provider execution are currently written to BullMQ but not reflected in the database polled by the UI.
@@ -22,30 +40,36 @@ Finish local verification for Phase 2 asynchronous AI script generation and pres
 - Added generated-script/scene Prisma models and additive migration; owner-scoped async generate/read/list/edit/regenerate/approve APIs; BullMQ processing and idempotent persistence.
 - Added script configuration, job progress, history and editor screens. Phase 1 project and infrastructure-check flows remain in place.
 - Added provider, schema/quality, API/auth/ownership, worker and optional HTTP→queue→worker→database integration tests; updated setup and architecture documentation.
+- Implemented Phase 3A visual planning: strict versioned composition schema, general-purpose style-aware planner, 12 extensible templates across logical categories, six visual styles, Gemini JSON mode with strict local validation, per-scene JSON persistence, owner-scoped APIs, asynchronous BullMQ processing, composition inspection UI, and single-scene regeneration.
+- Added mocked schema/planner/provider/API/worker tests plus PostgreSQL/Redis-backed Phase 3A persistence and regeneration integration coverage. Applied the additive VisualComposition migration locally.
 
 ## Current implementation status
 
-Phase 1 was confirmed working by the user. Phase 2 implementation is complete. `npm test` (including mocked provider API, error/retry, workflow, API, and worker tests), `npm run lint`, and `npm run format:check` pass. Earlier checks for web build, Prisma client generation, and schema validation passed. The DB/Redis-backed integration test and live cloud provider requests have not been run. Environment versions observed: Node.js 22.22.1, npm 9.2.0 (below documented minimum 10.8), Docker Compose v5.6.1.
+Phases 1, 2, and 3A are implemented. Unit tests, lint, formatting, web build, Prisma client generation, schema validation, and the PostgreSQL/Redis-backed Phase 2/3A integration tests pass. All new LLM tests are mocked and do not use paid API calls. Live visual planning against Gemini has not been run. Environment versions observed: Node.js 22.22.1, npm 9.2.0 (below documented minimum 10.8), Docker Compose v5.6.1.
 
 ## Incomplete work
 
-- Run `npm run test:integration` after applying the Phase 2 migration with PostgreSQL and Redis available.
-- Optionally run a local Ollama or configured Gemini request; deterministic provider tests already pass.
-- Do not implement Phase 3 media generation until explicitly requested.
+- No Phase 3A implementation work remains. Media sourcing, image/video generation, animation components, rendering, voice, subtitles, and publishing remain out of scope until requested.
 
 ## Known bugs / limitations
 
+- Groq keys in the same organization/project may share rate limits. A second key is useful for credential-specific failures but may not increase available quota.
+- Groq keys in the same organization/project may share rate limits. A second key helps with credential-specific failures but may not increase available quota.
+- Gemini 429 quota limits remain external to the application. The worker now serializes jobs and avoids retry multiplication, but a provider quota outage can still fail a job after bounded provider retries. Low thinking reduces reasoning effort and may modestly affect output quality.
 - npm 9.2.0 is available in this execution environment while the project documents npm >=10.8.0.
 - Local loopback/network calls are blocked in the workspace sandbox, so integration and live-provider tests could not be run here.
 - The frontend production bundle emits Vite's advisory warning because the main JS chunk is about 663 kB; build succeeds.
 - Scripts rely on model knowledge; there is no research/fact-checking stage in this phase.
+- Visual plans are structured instructions only; registered templates do not have animation components or a preview renderer yet. Referenced image descriptions are not backed by an asset-generation or stock-media provider.
+- The web UI inspects and regenerates compositions; validated composition edits are available through the API but there is no in-browser JSON editor yet.
 
 ## Important technical decisions
 
 - Use JavaScript ES modules/JSX per project owner requirement; no TypeScript.
 - Use Prisma 6 `prisma-client-js` so the generated runtime client is JavaScript while schema stays `.prisma`.
 - Phase 2 performs script generation only; media generation, TTS, FFmpeg and publishing remain deferred.
-- Provider selection is explicit (`LLM_PROVIDER`); a provider failure never silently switches to another provider.
+- Phase 3A stores Zod-validated scene compositions as JSON and uses a central registry. It does not execute model-provided code or perform media/rendering work.
+- Provider selection is explicit (`LLM_PROVIDER`); failover occurs only through an explicitly configured chain (`LLM_FALLBACK_PROVIDER`).
 - Existing Phase 1 databases without migration history must be verified and baselined before `db:deploy`; never reset them to apply migrations.
 - See `docs/decisions/` for architectural decision records.
 
@@ -58,24 +82,24 @@ Phase 1 was confirmed working by the user. Phase 2 implementation is complete. `
 
 ## Checks executed and results
 
-- `npm test` — passed (4 test files; provider, workflow, API and worker tests).
+- `npm test` — passed (7 test files; includes mocked visual planner/schema/provider/API/worker tests).
 - `npm run lint` — passed.
 - `npm run format:check` — passed.
 - `npm run build` — passed; Vite emitted the main-chunk advisory noted above.
-- `npm run db:generate` and Prisma schema validation — passed.
+- `npm run db:generate`, Prisma schema validation, and formatting — passed.
+- `npm run db:deploy` — applied `20261102000200_visual_compositions` after Prisma confirmed it was the only pending migration.
+- `npm run test:integration` — passed both HTTP→BullMQ→mock LLM→PostgreSQL flows, including Phase 3A whole-script persistence/retrieval and independent scene regeneration.
 - Provider enhancement: `npm test` — passed with mocked provider responses; `npm run lint` — passed; `npm run format:check` — passed.
-- Hashtag failure fix: `npm test`, `npm run lint`, and `npm run format:check` — passed. Live generation has not been retried to avoid consuming the user's cloud API credits.
+- Hashtag failure fix: `npm test`, `npm run lint`, and `npm run format:check` — passed.
 - Scene timing normalization: `npm test`, `npm run lint`, and `npm run format:check` — passed. Live Gemini connectivity tested with a minimal prompt at the user's request; full script generation has not been resubmitted.
 - Prompt optimization: `npm test` — passed with deterministic optimizer and workflow prompt-inclusion tests; `npm run lint` — passed; `npm run format:check` — passed.
-- Migration SQL was created but not applied. DB/Redis integration and live Ollama/Gemini calls were not run.
+- Earlier Phase 3A mocked tests use no paid calls. This latest user-requested runtime verification did make live Groq calls; a minimal Gemini diagnostic timed out, but Gemini was not used for the final successful scenes.
 
 ## Exact next steps
 
-1. Set up Node/npm plus PostgreSQL and Redis locally, preserving the existing Phase 1 database.
-2. For an existing Phase 1 DB without migration history, verify the baseline tables, run `npm run db:baseline:phase1`, then `npm run db:deploy`; for a fresh DB, run `npm run db:migrate`.
-3. Run `npm run test:integration` to verify HTTP→BullMQ→mock provider→PostgreSQL→HTTP retrieval.
-4. Configure `LLM_PROVIDER=ollama` and `OLLAMA_MODEL` (with Ollama running), or select Gemini with a server-side key, then try the UI.
-5. Keep work within Phase 2; do not start media generation.
+1. Review the completed six-scene visual plan in the editor page above. Failed historical jobs remain terminal; the latest scene regenerations completed successfully.
+2. Review provider latency/quality and tune prompts or registered template definitions if needed. Gemini fallback can still time out during upstream outages.
+3. Begin Phase 3B media sourcing only when requested; keep rendering, TTS, subtitles, and publishing out of 3A.
 
 ## Last updated
 

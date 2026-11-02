@@ -81,6 +81,19 @@ export function createScriptGenerationProcessor({
         });
         throw new UnrecoverableError(error.message);
       }
+      if (typeof error.code === "string" && error.code.startsWith("LLM_")) {
+        await database.generationJob.update({
+          where: { id: storedJob.id },
+          data: {
+            status: "FAILED",
+            currentStage: "script-generation",
+            errorCode: error.code,
+            errorMessage: String(error.message).slice(0, 1_000),
+            finishedAt: new Date(),
+          },
+        });
+        throw new UnrecoverableError(error.message);
+      }
       throw error;
     }
 
@@ -126,7 +139,13 @@ export function createScriptGenerationProcessor({
     });
     await job.updateProgress(100);
     log.info(
-      { generationJobId: storedJob.id, scriptId: persisted.id, provider: provider.name },
+      {
+        generationJobId: storedJob.id,
+        scriptId: persisted.id,
+        provider: provider.name,
+        model: provider.model,
+        providerRoute: provider.routeLabel ?? provider.name,
+      },
       "Script generation completed",
     );
     return { scriptId: persisted.id };

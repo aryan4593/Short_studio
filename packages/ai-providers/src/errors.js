@@ -29,6 +29,15 @@ export function parseJsonOutput(text) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let nextRequestSlotAt = 0;
+
+async function paceRequest(minRequestIntervalMs, sleepFn) {
+  if (minRequestIntervalMs <= 0) return;
+  const now = Date.now();
+  const requestSlotAt = Math.max(now, nextRequestSlotAt);
+  nextRequestSlotAt = requestSlotAt + minRequestIntervalMs;
+  if (requestSlotAt > now) await sleepFn(requestSlotAt - now);
+}
 
 function statusCode(status) {
   if (status === 401) return "LLM_AUTH_ERROR";
@@ -45,11 +54,12 @@ export async function requestJson(
   options,
   timeoutMs,
   providerName,
-  { maxRetries = 2, baseDelayMs = 250, sleepFn = wait } = {},
+  { maxRetries = 2, baseDelayMs = 250, minRequestIntervalMs = 0, sleepFn = wait } = {},
 ) {
   for (let attempt = 0; ; attempt += 1) {
     let response;
     try {
+      await paceRequest(minRequestIntervalMs, sleepFn);
       response = await fetchFn(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
     } catch (cause) {
       const isTimeout = cause?.name === "TimeoutError" || cause?.name === "AbortError";
@@ -64,21 +74,39 @@ export async function requestJson(
       );
     }
     if (!response.ok) {
+      const status = response.status;
+      const errorPayload = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      const providerMessage = errorPayload?.error?.message;
+      const retryMessage =
+        typeof providerMessage === "string"
+          ? /try again in\s+([\d.]+)\s*s/iu.exec(providerMessage)
+          : null;
+      const retryAfterHeader = Number(response.headers?.get?.("retry-after"));
+      const retryAfterMs =
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader * 1_000
+          : retryMessage
+            ? Number(retryMessage[1]) * 1_000
+            : null;
       const retryable = (response.status === 429 || response.status >= 500) && attempt < maxRetries;
       if (retryable) {
-        const retryAfter = Number(response.headers?.get?.("retry-after"));
-        await sleepFn(
-          Number.isFinite(retryAfter) && retryAfter > 0
-            ? Math.min(retryAfter * 1000, 30_000)
-            : baseDelayMs * 2 ** attempt,
-        );
+        await sleepFn(retryAfterMs ? Math.min(retryAfterMs, 60_000) : baseDelayMs * 2 ** attempt);
         continue;
       }
-      const status = response.status;
-      throw new LLMProviderError(`${providerName} returned HTTP ${status}.`, {
-        code: statusCode(status),
-        status,
-      });
+      const safeProviderMessage =
+        typeof providerMessage === "string"
+          ? providerMessage.replace(/AIza[\w-]{20,}/gu, "[redacted]").slice(0, 500)
+          : null;
+      throw new LLMProviderError(
+        `${providerName} returned HTTP ${status}.${safeProviderMessage ? ` ${safeProviderMessage}` : ""}`,
+        {
+          code: statusCode(status),
+          status,
+        },
+      );
     }
     try {
       return await response.json();

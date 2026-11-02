@@ -4,6 +4,7 @@ import { infrastructureJobPayloadSchema } from "@shorts/shared/jobs";
 import { workerConfig } from "../config/env.js";
 import { createProcessorRegistry } from "./registry.js";
 import { scriptGenerationProcessor } from "./scriptGenerationProcessor.js";
+import { visualPlanningProcessor } from "./visualPlanningProcessor.js";
 
 const logger = pino({ name: "shorts-worker", level: workerConfig.logLevel });
 
@@ -69,4 +70,5 @@ async function infrastructureCheck(job) {
 export const generationProcessor = createProcessorRegistry({
   "generation.create": infrastructureCheck,
   "scripts.generate": scriptGenerationProcessor,
+  "visuals.plan": visualPlanningProcessor,
 });

@@ -14,3 +14,13 @@ export const scriptGenerationJobPayloadSchema = z
     projectId: z.string().min(1),
   })
   .strict();
+
+export const visualPlanningJobPayloadSchema = z
+  .object({
+    generationJobId: z.string().min(1),
+    userId: z.string().min(1),
+    projectId: z.string().min(1),
+    generatedScriptId: z.string().min(1),
+    targetSceneId: z.string().min(1).optional(),
+  })
+  .strict();

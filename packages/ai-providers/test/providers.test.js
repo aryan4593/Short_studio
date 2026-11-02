@@ -102,6 +102,28 @@ test("Gemini provider requests JSON, parses output, and does not leak keys in er
   assert.throws(() => new GeminiProvider({ model: "model" }), /GEMINI_API_KEY/);
 });
 
+test("Gemini provider can request JSON mode without an oversized response schema", async () => {
+  let generationConfig;
+  const provider = new GeminiProvider({
+    apiKey: "test-secret",
+    model: "gemini-3.8-flash",
+    fetchFn: async (_url, options) => {
+      generationConfig = JSON.parse(options.body).generationConfig;
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(jsonResult) }] } }],
+      });
+    },
+  });
+  assert.deepEqual(
+    await provider.generateStructuredOutput({ userPrompt: "Return JSON." }),
+    jsonResult,
+  );
+  assert.deepEqual(generationConfig, {
+    responseMimeType: "application/json",
+    thinkingConfig: { thinkingLevel: "low" },
+  });
+});
+
 test("mock provider is deterministic and visibly marks test output", async () => {
   const mock = new MockLLMProvider();
   const input = {
@@ -202,6 +224,47 @@ test("429 and 500 retry with bounded exponential delays then return useful error
       sleepFn: async () => {},
     }),
     (error) => error.code === "LLM_SERVER_ERROR" && error.status === 500,
+  );
+});
+
+test("429 retry honors a provider cooldown embedded in its error message", async () => {
+  let calls = 0;
+  const delays = [];
+  const result = await requestJson(
+    async () =>
+      ++calls === 1
+        ? Response.json(
+            { error: { message: "Rate limit reached. Please try again in 25.5s." } },
+            { status: 429 },
+          )
+        : Response.json({ ok: true }),
+    "url",
+    {},
+    1_000,
+    "GroqCloud",
+    { maxRetries: 1, baseDelayMs: 10, sleepFn: async (ms) => delays.push(ms) },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(delays, [25_500]);
+});
+
+test("provider errors retain safe upstream quota details for diagnosis", async () => {
+  await assert.rejects(
+    requestJson(
+      async () =>
+        Response.json(
+          { error: { message: "Quota exceeded for generate_content_free_tier_requests." } },
+          { status: 429 },
+        ),
+      "url",
+      {},
+      1000,
+      "Gemini",
+      { maxRetries: 0 },
+    ),
+    (error) =>
+      error.code === "LLM_RATE_LIMITED" &&
+      error.message.includes("generate_content_free_tier_requests"),
   );
 });
 

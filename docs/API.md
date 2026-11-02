@@ -149,6 +149,38 @@ Requires a new `Idempotency-Key` UUID. Creates a new generation job using the st
 
 Saves no request body. Marks the caller-owned draft approved and makes it read-only. Repeated approval is idempotent.
 
+## Visual composition API (Phase 3A)
+
+Visual planning is available only for approved scripts. All routes below are mounted under `/api/scripts/:scriptId/visual-compositions`, require the same authenticated owner as the script, and use asynchronous BullMQ processing for generation. Composition JSON is validated against the registered strict schema before it is stored or accepted from an edit.
+
+### `GET /api/scripts/:scriptId/visual-compositions/templates`
+
+Returns registered template categories/templates and the available visual styles. Template validation schemas are not returned. Ownership of the script is checked.
+
+### `POST /api/scripts/:scriptId/visual-compositions/generate`
+
+Requires `Idempotency-Key: <UUID>`. Body: `{ "visualStyleId": "colorful-educational" }` (defaults to that style). Returns `202` with a visual planning job summary. A matching active request is reused; the API creates per-scene composition placeholders and never waits for the LLM.
+
+### `GET /api/scripts/:scriptId/visual-compositions`
+
+Returns scene-ordered composition records, including per-scene status, generation error, and composition JSON when ready.
+
+### `GET /api/scripts/:scriptId/visual-compositions/scenes/:sceneId`
+
+Returns one composition record only if the script and scene belong to the caller.
+
+### `POST /api/scripts/:scriptId/visual-compositions/scenes/:sceneId/regenerate`
+
+Requires a new `Idempotency-Key` UUID. Queues only the requested owned scene, retaining its existing visual style/continuity when available. Sibling composition rows are not changed.
+
+### `POST /api/scripts/:scriptId/visual-compositions/scenes/:sceneId/validate`
+
+Validates the request body against the versioned composition schema and verifies its scene ID and duration match the approved script scene. Returns `{ "valid": true, "composition": ... }` or `400 INVALID_COMPOSITION` with validation issues.
+
+### `PATCH /api/scripts/:scriptId/visual-compositions/scenes/:sceneId`
+
+Updates one existing composition after the same schema/scene checks. Unknown keys, unregistered templates/styles, unsupported element/animation types, and invalid template configuration are rejected. This edits structured data only; no animation code is executed.
+
 ## Script generation behavior
 
-The worker invokes the explicitly configured Ollama or Gemini provider, or the labeled test-only mock. Invalid JSON/schema/timing allows one correction request. Provider/network errors follow bounded BullMQ retry policy; no silent provider fallback occurs. Generated scripts are not independently researched or fact-checked.
+The worker invokes the explicitly configured provider or labeled test-only mock. An ordered provider fallback chain is used only when explicitly configured. Script and visual planning responses use the provider-independent LLM contract, structured JSON output where supported, and local Zod validation. Script generation allows one correction request; visual planning uses bounded correction attempts and advances through a configured provider chain when a response fails validation. Provider/network errors follow bounded retry policies. Generated scripts are not independently researched or fact-checked.

@@ -1,8 +1,8 @@
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config({ path: resolve(process.cwd(), "../../.env") });
+dotenv.config({ path: fileURLToPath(new URL("../../../../.env", import.meta.url)) });
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -15,11 +15,15 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   MAX_PROJECT_PROMPT_LENGTH: z.coerce.number().int().min(100).max(10_000).default(2_000),
+  SCRIPT_WORDS_PER_MINUTE: z.coerce.number().int().min(60).max(240).default(145),
 });
 
 export const env = envSchema.parse(process.env);
 
-if (env.NODE_ENV === "production" && (env.AUTH_MODE !== "clerk" || !env.CLERK_SECRET_KEY || !env.CLERK_PUBLISHABLE_KEY)) {
+if (
+  env.NODE_ENV === "production" &&
+  (env.AUTH_MODE !== "clerk" || !env.CLERK_SECRET_KEY || !env.CLERK_PUBLISHABLE_KEY)
+) {
   throw new Error("Production requires AUTH_MODE=clerk and both Clerk keys.");
 }
 

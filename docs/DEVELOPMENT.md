@@ -4,11 +4,10 @@
 
 - Node.js 22.12 or newer and npm 10.8 or newer.
 - Docker Compose v2 for local PostgreSQL and Redis.
-- Git for source control. FFmpeg and AI-provider credentials are not needed in Phase 1.
+- A Gemini API key by default, or credentials for GroqCloud/OpenRouter when selected. Ollama is only needed when explicitly selected and is not required to build or run automated tests.
+- JavaScript ES modules (`.js`) for backend/workers/packages and `.jsx` for React. TypeScript is not used; Prisma schema and migrations remain native formats.
 
-Use JavaScript ES modules (`.js`) for backend, worker, and packages; use `.jsx` for React. No TypeScript source/config is used. Prisma schema stays `.prisma`.
-
-## First-time setup
+## First-time setup with a fresh database
 
 From the repository root:
 
@@ -17,75 +16,118 @@ cp .env.example .env
 docker compose up -d --wait
 npm install
 npm run db:generate
+npm run db:format
 npm run db:migrate
 npm run dev
 ```
 
-Open <http://localhost:5173/dashboard>. The API uses port 4000. API/worker processes read the root `.env`; Vite reads it from the root but exposes only `VITE_` values to browser code. The API validates required configuration at startup.
+Open <http://localhost:5173/dashboard>, create a project, choose **Generate script**, and submit a topic. The API returns a job ID immediately; the worker calls the configured LLM and opens the editor when complete.
 
-## Clerk setup
+## Upgrade an existing Phase 1 database
 
-Without Clerk keys, `AUTH_MODE=development` enables the dashboard and project/job routes using a single local development identity. This mode is rejected in production. To test hosted Clerk auth:
+The Phase 1 repository did not include migration history. Do not run `migrate dev` against an existing database until it has been baselined; Prisma may otherwise ask to reset the database.
 
-1. Create a Clerk development application.
-2. Set `AUTH_MODE=clerk`.
-3. Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` for Express.
-4. Set `VITE_CLERK_PUBLISHABLE_KEY` to the public key for the browser.
-5. Restart `npm run dev`; `/dashboard` will require an active session and client API calls send a Clerk bearer token.
-
-Never set the Clerk secret in a `VITE_` variable. The API explicitly checks authentication and scopes project/job reads to the authenticated user.
-
-## Run and exercise the flow
-
-With `npm run dev` running, open the dashboard, create a project, and watch the persisted job status change. The worker performs a deterministic infrastructure check and says explicitly that it did no AI generation.
-
-For an API→PostgreSQL→Redis/BullMQ→worker→PostgreSQL check from a second terminal:
+1. Confirm the database already contains the Phase 1 tables matching `packages/database/prisma/migrations/20261102000000_phase1_baseline/migration.sql` and has no existing Prisma migration history.
+2. Add the LLM settings below to your existing `.env`; do not overwrite existing credentials/settings by copying `.env.example` over it.
+3. Mark the existing Phase 1 schema as the baseline and deploy only the additive Phase 2 migration:
 
 ```bash
-npm run smoke
+npm run db:generate
+npm run db:baseline:phase1
+npm run db:deploy
 ```
 
-In Clerk mode, set `SMOKE_TEST_BEARER_TOKEN` in the shell before running the smoke script. The script creates a new test project/job each time.
+`db:baseline:phase1` records the baseline as applied without executing its SQL. Use it only when those Phase 1 tables already exist and match the baseline. For a fresh database, use `npm run db:migrate` instead.
 
-## Local services
+## LLM provider configuration
+
+The worker reads provider settings from the root `.env`. No LLM provider is silently substituted when a request fails.
+
+### Gemini (default cloud provider)
+
+```dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your-server-side-key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Keep the key only in the server-side root `.env`; never add it to a `VITE_` variable or browser code. Check provider pricing, quotas, and data terms before use.
+
+### GroqCloud
+
+```dotenv
+LLM_PROVIDER=groq
+GROQ_API_KEY=your-server-side-key
+GROQ_MODEL=your-enabled-model-id
+```
+
+### OpenRouter
+
+```dotenv
+LLM_PROVIDER=openrouter
+OPENROUTER_API_KEY=your-server-side-key
+OPENROUTER_MODEL=provider/model-id
+```
+
+Both use OpenAI-compatible chat completions and provider model-list health checks. Keep keys server-side and check each service's pricing, quotas, and data terms.
+
+### Ollama (optional local provider)
+
+Set the model explicitly in `.env` (the example is configurable):
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:7b
+LLM_TIMEOUT_MS=120000
+SCRIPT_WORDS_PER_MINUTE=145
+```
+
+Install/start Ollama and pull the configured model, for example:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+If you choose a different model, change `OLLAMA_MODEL` and pull that model. The API and worker must be able to reach `OLLAMA_BASE_URL`.
+
+Provider calls time out after `LLM_TIMEOUT_MS` and retry HTTP 429, HTTP 5xx, and timeout failures up to `LLM_MAX_RETRIES` times with exponential backoff beginning at `LLM_RETRY_BASE_DELAY_MS`. HTTP 401/403 fail immediately. No provider fallback occurs.
+
+### Mock provider (tests only)
+
+Set `LLM_PROVIDER=mock` only for local pipeline demonstrations. Output is explicitly labeled as test data and does not claim to contain researched facts. Automated tests inject this provider without requiring GPU/model downloads or API credits.
+
+## API and worker flow
+
+- `POST /api/scripts/generate` persists a `GenerationJob`, queues it, and returns `202` with a job ID.
+- The JavaScript worker deterministically optimizes the validated request into a creative brief and scene arc, then invokes the configured adapter once per generation attempt. This adds no extra provider call or API cost. It validates structured output and word timing, allows one correction pass for invalid output, and saves the script/scenes.
+- The frontend polls `GET /api/generation-jobs/:jobId`, then opens the editor.
+- `GET /api/scripts/:id`, `GET /api/scripts/project/:projectId`, `PATCH /api/scripts/:id`, `POST /api/scripts/:id/regenerate`, and `POST /api/scripts/:id/approve` are all owner-scoped.
+- Scripts are generated from the model's knowledge; Phase 2 does not perform web research or fact verification. Review claims before publishing.
+
+## Tests and checks
+
+```bash
+npm test
+npm run test:integration
+npm run build
+npm run lint
+npm run format:check
+```
+
+`npm test` runs deterministic provider, schema/quality, ownership, API-service, and processor unit tests. `npm run test:integration` requires the migrated PostgreSQL and Redis services to be running. It uses an isolated queue, a temporary local project, and the test-only mock provider; test data is cleaned up afterward.
+
+The Phase 1 infrastructure smoke flow remains available with `npm run smoke`.
+
+## Useful database and service commands
 
 ```bash
 docker compose ps
 docker compose logs -f postgres redis
+npm run db:studio
+npm run db:format
+npm run db:deploy
 docker compose down
 ```
 
-The Compose file uses development-only credentials and persistent volumes. `docker compose down -v` deletes local data volumes.
-
-### Troubleshooting startup
-
-- If `docker compose` reports `unknown shorthand flag: 'd'`, the Docker Compose CLI plugin is missing. On Ubuntu/Debian with Docker's apt repository configured, install it with `sudo apt-get update && sudo apt-get install docker-compose-plugin`, then confirm `docker compose version` works. See [Docker's Linux Compose installation guide](https://docs.docker.com/compose/install/linux/).
-- If `npm install` reports `ETARGET` for a package version, confirm this repository's package manifests are current and rerun `npm install`. The checked-in `lucide-react` range is `^0.577.0`.
-- If npm install exits early, later errors such as `dotenv: not found` or `concurrently: not found` are expected because workspace dependencies were not installed. Fix the install error first, then rerun the setup commands.
-
-## Useful commands
-
-```bash
-npm run build          # production-build the web app
-npm run lint           # ESLint across JS/JSX files
-npm run format         # format source and docs
-npm run format:check   # check formatting without modifying files
-npm run db:generate    # generate Prisma JavaScript client
-npm run db:migrate     # create/apply local development migration
-npm run db:studio      # launch Prisma Studio
-npm run smoke          # execute backend infrastructure smoke flow
-```
-
-`GET /api/health` is liveness; `GET /api/health/ready` checks PostgreSQL and Redis. `npm run dev` starts the web, API, and worker concurrently. Each workspace can also be started separately with `npm run dev --workspace @shorts/web`, `@shorts/api`, or `@shorts/worker`.
-
-## Code quality and conventions
-
-- Use JavaScript ES modules or JSX only. Use JSDoc for queue payloads, complex objects, and public contracts.
-- Validate request payloads and environment values with Zod. Return consistent JSON errors without leaking secrets/internal exceptions.
-- Keep route handlers thin and use services for domain operations.
-- Persist job state in PostgreSQL and use BullMQ for asynchronous transport. Keep processors idempotent; the current infrastructure check returns its saved result if retried after completion.
-- Use root ESLint/Prettier settings. Keep credentials out of source, browser bundles, logs, and handoff docs.
-
-## Verification status
-
-This environment has no Node.js/npm or Docker CLI installed. Dependency installation, Compose startup, Prisma generation/migration, the smoke flow, frontend build, and ESLint/Prettier have not been run here.
+`docker compose down -v` deletes local PostgreSQL and Redis data volumes. Do not run it if you need to preserve local data.

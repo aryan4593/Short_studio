@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { HttpError } from "../utils/httpError.js";
-import { createProjectAndJob, getOwnedGenerationJob, listProjects } from "../services/projectService.js";
+import {
+  createProjectAndJob,
+  getOwnedGenerationJob,
+  listProjects,
+} from "../services/projectService.js";
 
-const createProjectSchema = z.object({
-  title: z.string().trim().min(2).max(100).optional(),
-  prompt: z.string().trim().min(8).max(env.MAX_PROJECT_PROMPT_LENGTH),
-}).strict();
+const createProjectSchema = z
+  .object({
+    title: z.string().trim().min(2).max(100).optional(),
+    prompt: z.string().trim().min(8).max(env.MAX_PROJECT_PROMPT_LENGTH),
+  })
+  .strict();
 
 const idempotencyKeySchema = z.string().uuid();
 
@@ -28,7 +34,10 @@ export async function postProject(request, response) {
   const key = idempotencyKeySchema.safeParse(request.get("Idempotency-Key"));
   if (!key.success) {
     return response.status(400).json({
-      error: { code: "INVALID_IDEMPOTENCY_KEY", message: "Send a UUID in the Idempotency-Key header." },
+      error: {
+        code: "INVALID_IDEMPOTENCY_KEY",
+        message: "Send a UUID in the Idempotency-Key header.",
+      },
     });
   }
 
@@ -68,7 +77,8 @@ export async function postProject(request, response) {
 
 export async function getGenerationJob(request, response) {
   const id = z.string().min(1).safeParse(request.params.jobId);
-  if (!id.success) throw new HttpError(400, "INVALID_JOB_ID", "A valid generation job ID is required.");
+  if (!id.success)
+    throw new HttpError(400, "INVALID_JOB_ID", "A valid generation job ID is required.");
 
   const job = await getOwnedGenerationJob(request.authUserId, id.data);
   if (!job) throw new HttpError(404, "JOB_NOT_FOUND", "Generation job not found.");

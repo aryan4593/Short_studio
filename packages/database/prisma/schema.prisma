@@ -40,56 +40,64 @@ enum PublishingStatus {
   CANCELLED
 }
 
+enum GeneratedScriptStatus {
+  DRAFT
+  APPROVED
+}
+
 model User {
-  id               String           @id // Clerk user ID
-  email            String?          @unique
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  id               String            @id // Clerk user ID
+  email            String?           @unique
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
   projects         Project[]
   generationJobs   GenerationJob[]
   youtubeAccounts  YouTubeAccount[]
   publishingJobs   PublishingJob[]
+  generatedScripts GeneratedScript[]
 
   @@index([createdAt])
 }
 
 model Project {
-  id             String          @id @default(cuid())
-  userId         String
-  title          String
-  prompt         String           @db.Text
-  status         ProjectStatus    @default(DRAFT)
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  generationJobs GenerationJob[]
-  assets         GeneratedAsset[]
-  videos         Video[]
+  id               String            @id @default(cuid())
+  userId           String
+  title            String
+  prompt           String            @db.Text
+  status           ProjectStatus     @default(DRAFT)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  generationJobs   GenerationJob[]
+  assets           GeneratedAsset[]
+  videos           Video[]
+  generatedScripts GeneratedScript[]
 
   @@index([userId, updatedAt])
   @@index([status, updatedAt])
 }
 
 model GenerationJob {
-  id             String           @id @default(cuid())
-  userId         String
-  projectId      String
-  status         JobStatus        @default(QUEUED)
-  currentStage   String?
-  progress       Int              @default(0)
-  input          Json
-  result         Json?
-  errorCode      String?
-  errorMessage   String?          @db.Text
-  idempotencyKey String
-  attempts       Int              @default(0)
-  startedAt      DateTime?
-  finishedAt     DateTime?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  executions     AgentExecution[]
+  id              String           @id @default(cuid())
+  userId          String
+  projectId       String
+  status          JobStatus        @default(QUEUED)
+  currentStage    String?
+  progress        Int              @default(0)
+  input           Json
+  result          Json?
+  errorCode       String?
+  errorMessage    String?          @db.Text
+  idempotencyKey  String
+  attempts        Int              @default(0)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  executions      AgentExecution[]
+  generatedScript GeneratedScript?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, status, createdAt])
@@ -97,53 +105,99 @@ model GenerationJob {
   @@index([status, updatedAt])
 }
 
+model GeneratedScript {
+  id              String                @id @default(cuid())
+  userId          String
+  projectId       String
+  generationJobId String                @unique
+  originalPrompt  String                @db.Text
+  configuration   Json
+  title           String
+  hook            String                @db.Text
+  totalDuration   Int
+  language        String
+  narration       String                @db.Text
+  callToAction    String                @default("") @db.Text
+  description     String                @db.Text
+  hashtags        String[]              @default([])
+  provider        String
+  modelName       String
+  status          GeneratedScriptStatus @default(DRAFT)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project         Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generationJob   GenerationJob         @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
+  scenes          ScriptScene[]
+
+  @@index([userId, createdAt])
+  @@index([projectId, status, createdAt])
+}
+
+model ScriptScene {
+  id                String          @id @default(cuid())
+  generatedScriptId String
+  sceneNumber       Int
+  duration          Int
+  narration         String          @db.Text
+  visualDescription String          @db.Text
+  mood              String
+  transition        String
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  generatedScript   GeneratedScript @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+
+  @@unique([generatedScriptId, sceneNumber])
+  @@index([generatedScriptId, sceneNumber])
+}
+
 model AgentExecution {
-  id             String        @id @default(cuid())
+  id              String        @id @default(cuid())
   generationJobId String
-  agentName      String
-  stage          String
-  status         JobStatus     @default(QUEUED)
-  input          Json?
-  output         Json?
-  errorMessage   String?       @db.Text
-  startedAt      DateTime?
-  finishedAt     DateTime?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  generationJob  GenerationJob @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
+  agentName       String
+  stage           String
+  status          JobStatus     @default(QUEUED)
+  input           Json?
+  output          Json?
+  errorMessage    String?       @db.Text
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  generationJob   GenerationJob @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
 
   @@index([generationJobId, createdAt])
   @@index([status, updatedAt])
 }
 
 model GeneratedAsset {
-  id          String    @id @default(cuid())
-  projectId   String
-  type        AssetType
-  provider    String?
-  storageKey  String
-  mimeType    String?
-  sizeBytes   BigInt?
-  metadata    Json?
-  createdAt   DateTime  @default(now())
-  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id         String    @id @default(cuid())
+  projectId  String
+  type       AssetType
+  provider   String?
+  storageKey String
+  mimeType   String?
+  sizeBytes  BigInt?
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, type, createdAt])
 }
 
 model Video {
-  id            String        @id @default(cuid())
-  projectId     String
-  storageKey    String
-  durationMs    Int?
-  width         Int?
-  height        Int?
-  frameRate     Float?
-  status        JobStatus     @default(QUEUED)
-  metadata      Json?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  project       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id             String          @id @default(cuid())
+  projectId      String
+  storageKey     String
+  durationMs     Int?
+  width          Int?
+  height         Int?
+  frameRate      Float?
+  status         JobStatus       @default(QUEUED)
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   publishingJobs PublishingJob[]
 
   @@index([projectId, createdAt])
@@ -158,19 +212,19 @@ model YouTubeAccount {
   accessTokenCiphertext  String          @db.Text
   refreshTokenCiphertext String?         @db.Text
   tokenKeyVersion        String?
-  tokenExpiresAt          DateTime?
-  scopes                  String[]        @default([])
-  createdAt               DateTime        @default(now())
-  updatedAt               DateTime        @updatedAt
-  user                    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  publishingJobs          PublishingJob[]
+  tokenExpiresAt         DateTime?
+  scopes                 String[]        @default([])
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  publishingJobs         PublishingJob[]
 
   @@unique([userId, channelId])
   @@index([userId, updatedAt])
 }
 
 model PublishingJob {
-  id               String          @id @default(cuid())
+  id               String           @id @default(cuid())
   userId           String
   videoId          String
   youtubeAccountId String

@@ -2,7 +2,7 @@
 
 ## Project overview
 
-Shorts Studio is a JavaScript monorepo foundation for a SaaS that will create and publish reviewed YouTube Shorts. The stack is React/Vite/JSX, Tailwind CSS, shadcn-compatible components, React Router, TanStack Query, Node.js/Express ES modules, Clerk, PostgreSQL/Prisma, Redis/BullMQ, ESLint, and Prettier. **Only Phase 1 foundation is implemented.** AI, media, rendering, and publishing workflows are future work.
+Shorts Studio is a JavaScript monorepo foundation for a SaaS that will create and publish reviewed YouTube Shorts. The stack is React/Vite/JSX, Tailwind CSS, shadcn-compatible components, React Router, TanStack Query, Node.js/Express ES modules, Clerk, PostgreSQL/Prisma, Redis/BullMQ, ESLint, and Prettier. **Phases 1 and 2 are implemented.** Script generation and review are in scope; media generation, rendering, and publishing remain future work.
 
 ## Start here
 
@@ -33,7 +33,7 @@ Never expose credentials or OAuth tokens to the browser or logs. Private project
 
 ## Build and verification
 
-Run the documented commands in `README.md` and `docs/DEVELOPMENT.md` when Node.js and Docker are available. The infrastructure smoke script is `npm run smoke`; report exact checks and outcomes in `HANDOFF.md`, and do not claim a build or test passed unless it ran. No unit or browser test suite exists yet.
+Run `npm test`, `npm run test:integration` when PostgreSQL/Redis are available, and the documented build/lint/format/migration commands. `npm run smoke` checks the Phase 1 infrastructure flow. Report exact checks and outcomes in `HANDOFF.md`; do not claim an integration or provider test passed unless it ran. No browser automation suite exists.
 
 ## Shared context
 

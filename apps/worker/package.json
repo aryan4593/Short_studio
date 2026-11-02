@@ -9,6 +9,8 @@
   },
   "dependencies": {
     "@shorts/database": "*",
+    "@shorts/ai-core": "*",
+    "@shorts/ai-providers": "*",
     "@shorts/shared": "*",
     "bullmq": "^5.0.0",
     "dotenv": "^16.4.0",

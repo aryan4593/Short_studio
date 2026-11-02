@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@clerk/express": "^2.1.26",
+    "@shorts/ai-core": "*",
     "@shorts/database": "*",
     "@shorts/shared": "*",
     "bullmq": "^5.0.0",

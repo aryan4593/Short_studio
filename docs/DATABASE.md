@@ -1,12 +1,14 @@
 # Database
 
-Phase 1 defines the PostgreSQL schema in `packages/database/prisma/schema.prisma`. The generated Prisma JavaScript client is created in `node_modules` by `npm run db:generate`; generated dependencies are not committed.
+The repository defines the PostgreSQL schema in `packages/database/prisma/schema.prisma`. The generated Prisma JavaScript client is created in `node_modules` by `npm run db:generate`; generated dependencies are not committed.
 
 ## Models
 
 - **User:** Clerk user ID is the primary key; optional unique email. Owns projects, generation jobs, YouTube accounts, and publishing jobs.
 - **Project:** owner, prompt, title, lifecycle status, timestamps. Owns jobs, assets, and rendered video records.
 - **GenerationJob:** owner and project, JSON input/result, status, current stage/progress, error details, attempt count, required idempotency key, timestamps. The compound user/idempotency unique index deduplicates project/job submissions per owner.
+- **GeneratedScript:** user/project/job-owned script draft or approved script. Stores the original prompt, generation configuration JSON, title/hook/narration, duration, language, call to action, description, hashtags, provider/model, and timestamps. Each generation job can create at most one script; regeneration creates a new job and script version.
+- **ScriptScene:** ordered scene narration, duration, visual description, mood, and transition. Scene numbers are unique within a script.
 - **AgentExecution:** one durable stage/agent execution record per generation job, with JSON input/output, status, errors, and timestamps.
 - **GeneratedAsset:** project-owned media metadata, type, provider label, storage key, MIME type, size, metadata, and creation time. Media bytes are not stored in PostgreSQL.
 - **Video:** project-owned output storage key, dimensions, duration, frame rate, status, metadata, and timestamps.
@@ -15,13 +17,13 @@ Phase 1 defines the PostgreSQL schema in `packages/database/prisma/schema.prisma
 
 ## Relationships
 
-`User 1→many Project`, `User 1→many GenerationJob`, `Project 1→many GenerationJob`, `GenerationJob 1→many AgentExecution`, `Project 1→many GeneratedAsset`, `Project 1→many Video`, `User 1→many YouTubeAccount`, and `Video/YouTubeAccount/User 1→many PublishingJob`.
+`User 1→many Project`, `User 1→many GenerationJob`, `Project 1→many GenerationJob`, `GenerationJob 1→many AgentExecution`, `GenerationJob 1→0..1 GeneratedScript`, `GeneratedScript 1→many ScriptScene`, `User 1→many GeneratedScript`, and `Project 1→many GeneratedScript`, `Project 1→many GeneratedAsset`, `Project 1→many Video`, `User 1→many YouTubeAccount`, and `Video/YouTubeAccount/User 1→many PublishingJob`.
 
 Project-owned work and dependent records cascade on deletion. User-owned projects/jobs/accounts/publishing jobs also cascade. Review retention and soft-delete requirements before adding production deletion flows.
 
 ## Indexes and constraints
 
-The schema indexes owner/status/time access patterns, project history, job status recovery, stage execution lookup, and project asset/video history. Idempotency is unique per user; YouTube channel identity is unique per user. Emails are optional and unique when present. Add indexes only for observed query patterns. Project and job creation run in one PostgreSQL transaction before queue submission.
+The schema indexes owner/status/time access patterns, project history, job status recovery, stage execution lookup, project asset/video history, and generated-script history. Idempotency is unique per user; YouTube channel identity is unique per user. Emails are optional and unique when present. Add indexes only for observed query patterns. Project and job creation run in one PostgreSQL transaction before queue submission.
 
 ## Migrations
 
@@ -31,7 +33,7 @@ npm run db:migrate
 npm run db:studio
 ```
 
-The initial schema is ready to create via Prisma Migrate. No committed migration SQL exists yet; the first `db:migrate` command creates the local initial migration. Review and commit migration files before sharing schema changes with other environments. Use `prisma migrate deploy` in deployment workflows, not `migrate dev`.
+Two committed migrations are present: a generated Phase 1 baseline and a Phase 2 migration that adds only `GeneratedScript`, `ScriptScene`, their enum, indexes, and foreign keys. Fresh databases run `npm run db:migrate`. For an existing Phase 1 database with the schema present but no Prisma migration history, verify its tables match the Phase 1 baseline, run `npm run db:baseline:phase1` once, then `npm run db:deploy` to apply Phase 2 without resetting existing data. Do not baseline an empty or drifted database. Use `prisma migrate deploy` for deployment workflows.
 
 ## TODO
 

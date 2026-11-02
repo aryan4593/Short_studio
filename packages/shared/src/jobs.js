@@ -6,3 +6,11 @@ export const infrastructureJobPayloadSchema = z.object({
   userId: z.string().min(1),
   projectId: z.string().min(1),
 });
+
+export const scriptGenerationJobPayloadSchema = z
+  .object({
+    generationJobId: z.string().min(1),
+    userId: z.string().min(1),
+    projectId: z.string().min(1),
+  })
+  .strict();

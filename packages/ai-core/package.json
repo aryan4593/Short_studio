@@ -2,5 +2,14 @@
   "name": "@shorts/ai-core",
   "private": true,
   "version": "0.1.0",
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./scripts": "./src/scripts.js",
+    "./schemas": "./src/schemas.js",
+    "./prompt-optimizer": "./src/promptOptimizer.js"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  }
 }

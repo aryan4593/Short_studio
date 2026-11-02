@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./queues": "./src/queues.js",
-    "./jobs": "./src/jobs.js"
+    "./jobs": "./src/jobs.js",
+    "./scripts": "./src/scripts.js"
   },
   "dependencies": {
     "zod": "^4.0.0"

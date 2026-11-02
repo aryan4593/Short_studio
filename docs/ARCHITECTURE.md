@@ -2,7 +2,7 @@
 
 ## Current architecture
 
-The repository is an npm-workspaces modular monolith with a separately runnable JavaScript worker. App source uses modern JavaScript ES modules (`.js`) and React JSX (`.jsx`); TypeScript is intentionally excluded. `packages/database` owns the Prisma schema and generated JavaScript client. `packages/shared` contains queue identifiers/defaults and validated queue payloads. Placeholder packages reserve AI orchestration, providers, video rendering, and shared config for later phases.
+The repository is an npm-workspaces modular monolith with a separately runnable JavaScript worker. App source uses modern JavaScript ES modules (`.js`) and React JSX (`.jsx`); TypeScript is intentionally excluded. `packages/database` owns the Prisma schema and generated JavaScript client. `packages/shared` contains queue identifiers/defaults and validated queue payloads. The AI core owns script prompts, output contracts, timing checks, and one controlled correction; provider adapters implement Ollama, Gemini, and an explicitly selected test mock.
 
 ```text
 React/Vite dashboard
@@ -13,16 +13,17 @@ Express API ─────── PostgreSQL via Prisma
       └── BullMQ → Redis → JavaScript worker
 ```
 
-## Phase 1 request/job flow
+## Project and script request/job flow
 
 1. The dashboard submits a title/prompt with an idempotency UUID. With Clerk configured, it attaches the session bearer token.
 2. Express validates the request, resolves the user, and scopes project/job queries to that user.
 3. Prisma upserts the user, then creates the project and queued job in one PostgreSQL transaction.
 4. The API adds a `generation.create` job to BullMQ using the persisted generation-job ID as the queue job ID, then returns `202` without waiting.
-5. The worker validates the payload, reads the persisted job, verifies its project, updates progress/status, and writes an infrastructure-check result.
-6. The dashboard polls the owner-scoped status endpoint and projects list until the job reaches a terminal state.
+5. The project creation worker persists an infrastructure-check result. Script generation creates a separate `scripts.generate` BullMQ job and immediately returns the persisted job ID.
+6. The worker calls only the configured LLM provider, validates structured output and timing, permits one correction pass for invalid output, and writes `GeneratedScript` plus `ScriptScene` rows in a transaction with the completed job result.
+7. The web client polls the existing owner-scoped generation-job endpoint and fetches the owner-scoped script when complete.
 
-The infrastructure-check is deterministic and uses the real database/queue/worker path. It does not invoke AI or claim to create script/video content. If Redis enqueue fails, the API persists the job as failed and returns `503`. A transactional outbox/reconciliation loop is still needed to recover a process crash between database commit and queue submission.
+Ollama, Gemini, and mock selection is explicit; a provider failure never silently switches. The mock is visibly test-only. The script flow shares the existing BullMQ queue and database job model. If Redis enqueue fails, the API persists a failed job and returns `503`. A transactional outbox/reconciliation loop is still needed for process crashes between DB commit and Redis submission.
 
 ## Repository layout
 
@@ -33,8 +34,8 @@ apps/
   worker/src/{processors,queues,services,config}
 packages/
   database/{prisma,src}
-  ai-core/       (planned)
-  ai-providers/  (planned)
+  ai-core/       (script workflow)
+  ai-providers/  (Ollama, Gemini, test mock)
   video-engine/  (planned)
   shared/src
   config/        (planned)
@@ -45,14 +46,14 @@ docs/
 ## Components and relationships
 
 - **Web:** React/Vite, React Router, TanStack Query, Tailwind CSS v4, and JavaScript-compatible shadcn component conventions. `/dashboard` requires a Clerk session when the public key is configured. Local development without Clerk uses a clearly identified local account.
-- **API:** Express 5 serves health/readiness endpoints, `GET/POST /api/projects`, and `GET /api/generation-jobs/:jobId`. Zod validates environment and project input. Helmet, CORS, rate limiting, and Pino request logs are installed at the HTTP boundary. Clerk middleware plus `requireUser` are enabled in Clerk mode.
-- **Database:** PostgreSQL stores users, projects, generation jobs/executions, assets, videos, YouTube connections, and publishing jobs. Prisma 6 `prisma-client-js` provides the JavaScript client.
-- **Queue/worker:** Shared queue names, retry defaults, and payload validation live in `packages/shared`. BullMQ retries failed jobs with exponential backoff. The worker has a reusable processor registry; its only registered Phase 1 processor is the infrastructure check.
+- **API:** Express 5 serves health/readiness, project/job routes, and authenticated script routes for generation, retrieval, project history, edits, regeneration, and approval. Zod validates environment and project input. Helmet, CORS, rate limiting, and Pino request logs are installed at the HTTP boundary. Clerk middleware plus `requireUser` are enabled in Clerk mode.
+- **Database:** PostgreSQL stores users, projects, generation jobs, generated scripts and ordered scenes, executions, assets, videos, YouTube connections, and publishing jobs. Prisma 6 `prisma-client-js` provides the JavaScript client.
+- **Queue/worker:** Shared queue names, retry defaults, and payload validation live in `packages/shared`. BullMQ retries failed jobs with exponential backoff. The worker has a reusable processor registry for the Phase 1 infrastructure check and Phase 2 script generation.
 - **Local infrastructure:** root `docker-compose.yml` starts PostgreSQL 17 and Redis 7 with persistent local volumes and health checks.
 
 ## Planned agent workflow
 
-Later generation stages should be deterministic where possible and isolated as reusable services/processors. Reasoning agents should be limited to research, scripting, and storyboard decisions. Provider interfaces/mocks belong in `packages/ai-providers`; orchestration belongs in `packages/ai-core` (LangGraph.js only where useful); rendering belongs in `packages/video-engine`. Persist stage outputs so retries resume from the first incomplete stage.
+Future research and storyboard steps can extend the current provider-independent `packages/ai-core` workflow. Keep deterministic validation outside the LLM, and add only reasoning agents when they provide clear value. Provider contracts/adapters stay in `packages/ai-providers`; rendering remains deferred to `packages/video-engine`. Persist stage outputs so retries resume from the first incomplete stage.
 
 ## Security and scale boundaries
 
@@ -60,11 +61,12 @@ Later generation stages should be deterministic where possible and isolated as r
 - Clerk middleware verifies sessions but does not authorize API handlers by itself. Project/job routes call `requireUser` and scope database reads by owner; continue this pattern for future private routes.
 - `AUTH_MODE=development` uses one explicit local user and must not be used in production. The API refuses production startup without Clerk credentials.
 - OAuth fields are named as ciphertext. Encryption, rotation, and secret-manager integration are not implemented yet.
-- Phase 1 uses per-user idempotency keys and the persisted generation-job ID as BullMQ job ID. Add an outbox/reconciler before production generation load.
+- Project and script requests use per-user idempotency keys and the persisted generation-job ID as BullMQ job ID. Add an outbox/reconciler before production generation load.
 - Keep API, workers, PostgreSQL, Redis, and future storage independently deployable. Never make an HTTP request wait for FFmpeg or other long-running media work.
 
 ## Remaining risks
 
-- Add database-backed tests for ownership isolation, idempotency conflicts, queue failures, and worker retries.
-- Define cancellation and recovery policies before accepting real generation jobs.
+- Script generation uses the model’s existing knowledge and does not research or verify claims. Review factual content before publishing.
+- Add database-backed authorization, idempotency, queue failure, and concurrency tests as the integration test suite grows.
+- Define cancellation and recovery policies before accepting production generation load.
 - Production topology, object storage, OAuth key management, monitoring, backups, and retention policies remain TODO.

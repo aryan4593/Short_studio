@@ -1,5 +1,6 @@
 export const GENERATION_QUEUE_NAME = "generation";
 export const GENERATION_CREATE_JOB = "generation.create";
+export const SCRIPT_GENERATE_JOB = "scripts.generate";
 
 export const GENERATION_JOB_DEFAULTS = {
   attempts: 4,

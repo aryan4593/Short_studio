@@ -1,6 +1,6 @@
 # API Reference
 
-The Phase 1 Express service defaults to `http://localhost:4000`. All API responses are JSON. Private project/job routes require an authenticated Clerk session when `AUTH_MODE=clerk`; local development mode uses the explicit `local_dev_user` identity.
+The Express service defaults to `http://localhost:4000`. All API responses are JSON. Private project/job routes require an authenticated Clerk session when `AUTH_MODE=clerk`; local development mode uses the explicit `local_dev_user` identity.
 
 ## Authentication and shared behavior
 
@@ -98,3 +98,57 @@ Example response:
 ```
 
 Job statuses are `QUEUED`, `ACTIVE`, `COMPLETED`, `FAILED`, and `CANCELLED`. BullMQ retries with exponential backoff; each status/result is persisted in PostgreSQL.
+
+## Script generation API
+
+All script routes require `requireUser` authentication and scope reads/writes to the authenticated owner. With local `AUTH_MODE=development`, the owner is the documented `local_dev_user`. All responses are JSON. The generation endpoint returns immediately; the existing generation-job endpoint supplies status.
+
+### `POST /api/scripts/generate`
+
+Headers: `Idempotency-Key: <UUID>`. A repeated key and identical request reuses its job; a different request with the same key returns `409`.
+
+Request body (strict; unknown keys are rejected):
+
+```json
+{
+  "projectId": "project-id",
+  "topic": "Create a 45-second short about five surprising black hole facts.",
+  "config": {
+    "targetDuration": 45,
+    "language": "English",
+    "category": "Science",
+    "targetAudience": "Curious general audience",
+    "tone": "Educational",
+    "style": "Facts",
+    "sceneCount": 6,
+    "includeCallToAction": true,
+    "callToActionPreference": "Follow for more space facts"
+  }
+}
+```
+
+`targetDuration` is 30, 45, or 60. Tone is `Educational`, `Entertaining`, `Documentary`, `Storytelling`, or `Motivational`. Style is `Faceless documentary`, `Facts`, `Explainer`, or `Story-based`. Scene count is 2–12. Topic length is 8–2,000 characters. The project must belong to the caller. Returns `202` and `{ "job": { "id", "status", "currentStage", "progress" } }`. No provider call occurs inside the HTTP request.
+
+### `GET /api/scripts/:id`
+
+Returns `{ "script": ... }` for a script owned by the caller, including original prompt, configuration, provider/model metadata, approval state, project summary, and scenes ordered by `sceneNumber`. Foreign/missing scripts return `404 SCRIPT_NOT_FOUND`.
+
+### `GET /api/scripts/project/:projectId`
+
+Returns `{ "scripts": [...] }` for an owned project, newest drafts first. Foreign/missing projects return `404 PROJECT_NOT_FOUND`.
+
+### `PATCH /api/scripts/:id`
+
+Accepts any subset of generated script fields (`title`, `hook`, `totalDuration`, `language`, `narration`, `scenes`, `callToAction`, `description`, `hashtags`). Zod validates the payload, then deterministic checks enforce requested duration, scene totals, WPM-based narration range, and CTA requirements. Scene updates are stored transactionally. Only drafts can be edited; approved scripts return `409 SCRIPT_LOCKED`.
+
+### `POST /api/scripts/:id/regenerate`
+
+Requires a new `Idempotency-Key` UUID. Creates a new generation job using the stored original prompt and configuration; previous script versions remain available in project history. Returns `202` with the job summary.
+
+### `POST /api/scripts/:id/approve`
+
+Saves no request body. Marks the caller-owned draft approved and makes it read-only. Repeated approval is idempotent.
+
+## Script generation behavior
+
+The worker invokes the explicitly configured Ollama or Gemini provider, or the labeled test-only mock. Invalid JSON/schema/timing allows one correction request. Provider/network errors follow bounded BullMQ retry policy; no silent provider fallback occurs. Generated scripts are not independently researched or fact-checked.

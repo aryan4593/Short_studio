@@ -66,16 +66,27 @@ export async function createProjectAndJob({ userId, title, prompt, idempotencyKe
 
   if (existingJob) {
     if (!sameRequest(existingJob, prompt, title)) {
-      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key was used for a different request.");
+      throw new HttpError(
+        409,
+        "IDEMPOTENCY_CONFLICT",
+        "This idempotency key was used for a different request.",
+      );
     }
 
     if (existingJob.status === "QUEUED") {
       try {
         await enqueueGenerationJob(existingJob, userId);
       } catch (error) {
-        logger.error({ err: error, generationJobId: existingJob.id }, "Could not enqueue existing generation job");
+        logger.error(
+          { err: error, generationJobId: existingJob.id },
+          "Could not enqueue existing generation job",
+        );
         await markEnqueueFailure(existingJob.id);
-        throw new HttpError(503, "QUEUE_UNAVAILABLE", "The background queue is unavailable. Try again shortly.");
+        throw new HttpError(
+          503,
+          "QUEUE_UNAVAILABLE",
+          "The background queue is unavailable. Try again shortly.",
+        );
       }
     }
 
@@ -110,7 +121,11 @@ export async function createProjectAndJob({ userId, title, prompt, idempotencyKe
     });
     if (!racedJob) throw error;
     if (!sameRequest(racedJob, prompt, title)) {
-      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key was used for a different request.");
+      throw new HttpError(
+        409,
+        "IDEMPOTENCY_CONFLICT",
+        "This idempotency key was used for a different request.",
+      );
     }
     created = { project: racedJob.project, job: racedJob };
   }
@@ -118,9 +133,16 @@ export async function createProjectAndJob({ userId, title, prompt, idempotencyKe
   try {
     await enqueueGenerationJob(created.job, userId);
   } catch (error) {
-    logger.error({ err: error, generationJobId: created.job.id }, "Could not enqueue generation job");
+    logger.error(
+      { err: error, generationJobId: created.job.id },
+      "Could not enqueue generation job",
+    );
     await markEnqueueFailure(created.job.id);
-    throw new HttpError(503, "QUEUE_UNAVAILABLE", "The project was saved, but its background job could not be queued.");
+    throw new HttpError(
+      503,
+      "QUEUE_UNAVAILABLE",
+      "The project was saved, but its background job could not be queued.",
+    );
   }
 
   return { ...created, reused: false };

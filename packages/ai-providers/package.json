@@ -2,5 +2,14 @@
   "name": "@shorts/ai-providers",
   "private": true,
   "version": "0.1.0",
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./ollama": "./src/ollamaProvider.js",
+    "./gemini": "./src/geminiProvider.js",
+    "./groq": "./src/groqProvider.js",
+    "./openrouter": "./src/openRouterProvider.js",
+    "./mock": "./src/mockLLMProvider.js",
+    "./contract": "./src/contract.js"
+  }
 }

@@ -3,6 +3,7 @@ import { prisma } from "@shorts/database";
 import { infrastructureJobPayloadSchema } from "@shorts/shared/jobs";
 import { workerConfig } from "../config/env.js";
 import { createProcessorRegistry } from "./registry.js";
+import { scriptGenerationProcessor } from "./scriptGenerationProcessor.js";
 
 const logger = pino({ name: "shorts-worker", level: workerConfig.logLevel });
 
@@ -39,7 +40,8 @@ async function infrastructureCheck(job) {
 
   const result = {
     kind: "infrastructure-check",
-    message: "The worker processed this queue and persisted its result. No AI generation was performed.",
+    message:
+      "The worker processed this queue and persisted its result. No AI generation was performed.",
     projectId: project.id,
     completedAt: new Date().toISOString(),
   };
@@ -57,10 +59,14 @@ async function infrastructureCheck(job) {
     },
   });
   await job.updateProgress(100);
-  logger.info({ generationJobId: storedJob.id, projectId: project.id }, "Infrastructure check completed");
+  logger.info(
+    { generationJobId: storedJob.id, projectId: project.id },
+    "Infrastructure check completed",
+  );
   return result;
 }
 
 export const generationProcessor = createProcessorRegistry({
   "generation.create": infrastructureCheck,
+  "scripts.generate": scriptGenerationProcessor,
 });

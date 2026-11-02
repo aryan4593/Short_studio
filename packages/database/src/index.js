@@ -1,8 +1,8 @@
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
 
-dotenv.config({ path: resolve(process.cwd(), "../../.env") });
+dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 
 const globalForPrisma = globalThis;
 

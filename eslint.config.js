@@ -29,7 +29,13 @@ export default [
     },
   },
   {
-    files: ["apps/api/**/*.js", "apps/worker/**/*.js", "packages/**/*.js", "*.config.js"],
+    files: [
+      "apps/api/**/*.js",
+      "apps/worker/**/*.js",
+      "packages/**/*.js",
+      "scripts/**/*.js",
+      "*.config.js",
+    ],
     languageOptions: { ecmaVersion: 2022, sourceType: "module", globals: globals.node },
     rules: { "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }] },
   },

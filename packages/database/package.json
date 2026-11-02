@@ -4,10 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "main": "./src/index.js",
-  "exports": { ".": "./src/index.js" },
+  "exports": {
+    ".": "./src/index.js"
+  },
   "scripts": {
     "db:generate": "dotenv -e ../../.env -- prisma generate",
+    "db:format": "dotenv -e ../../.env -- prisma format",
     "db:migrate": "dotenv -e ../../.env -- prisma migrate dev --name init",
+    "db:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "db:baseline:phase1": "dotenv -e ../../.env -- prisma migrate resolve --applied 20261102000000_phase1_baseline",
     "db:studio": "dotenv -e ../../.env -- prisma studio"
   },
   "dependencies": {

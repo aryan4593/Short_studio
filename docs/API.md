@@ -1,0 +1,100 @@
+# API Reference
+
+The Phase 1 Express service defaults to `http://localhost:4000`. All API responses are JSON. Private project/job routes require an authenticated Clerk session when `AUTH_MODE=clerk`; local development mode uses the explicit `local_dev_user` identity.
+
+## Authentication and shared behavior
+
+- With Clerk enabled, the browser sends a Clerk session JWT as `Authorization: Bearer <token>`. The API verifies it through Clerk middleware.
+- In local development mode, project/job routes use a single local identity and do not require a token. Production refuses to start unless Clerk mode and both Clerk keys are configured.
+- Every project list/read and generation-job read is scoped to the authenticated user. The API creates the user row on first project submission.
+- Helmet, configured CORS, and a limit of 120 requests/minute/client are applied. The JSON body limit is 1 MB.
+- Standard error shape: `{ "error": { "code": "...", "message": "..." } }`. Validation errors may include an `issues` array of field paths/messages.
+
+## Health endpoints
+
+### `GET /api/health`
+
+Public liveness endpoint; returns `200` while the API process responds.
+
+```json
+{ "status": "ok", "service": "shorts-api", "timestamp": "2026-11-02T06:00:00.000Z" }
+```
+
+### `GET /api/health/ready`
+
+Checks PostgreSQL and Redis. Returns `200` with `status: "ready"` when both respond, otherwise `503` with `status: "not_ready"` and the unavailable dependency names.
+
+## Project endpoints
+
+### `GET /api/projects`
+
+Returns projects owned by the current user, ordered by most recently updated. Each project includes its latest generation job summary.
+
+Example response:
+
+```json
+{
+  "projects": [
+    {
+      "id": "cl...",
+      "title": "Space facts",
+      "prompt": "A short topic prompt",
+      "status": "DRAFT",
+      "createdAt": "2026-11-02T06:00:00.000Z",
+      "updatedAt": "2026-11-02T06:00:00.000Z",
+      "generationJobs": [
+        { "id": "cl...", "status": "COMPLETED", "currentStage": "completed", "progress": 100 }
+      ]
+    }
+  ]
+}
+```
+
+### `POST /api/projects`
+
+Creates a user-owned project and persists a generation-job row before submitting to BullMQ. Returns promptly with `202 Accepted`; it never waits for the worker.
+
+Required header:
+
+- `Idempotency-Key`: UUID. Repeating the same key and same payload returns the original project/job; reusing it with a different payload returns `409 IDEMPOTENCY_CONFLICT`.
+
+Request body:
+
+```json
+{
+  "title": "Space facts",
+  "prompt": "Create a short about surprising facts in space."
+}
+```
+
+`title` is optional (2–100 characters when supplied). `prompt` is required, trimmed, at least 8 characters, and limited by `MAX_PROJECT_PROMPT_LENGTH` (default 2,000). Unknown request fields are rejected. If title is omitted, the API derives a short title from the prompt.
+
+Success response contains `{ "reused", "project", "job" }`. `job.status` begins as `QUEUED`. The processor performs an infrastructure check only: it checks the persisted project, then saves job progress/result. **It does not call an AI service or create script/video content.**
+
+Possible errors: `400` for body/header validation, `401` when Clerk is enabled and the session is missing/invalid, `409` for an idempotency conflict, and `503 QUEUE_UNAVAILABLE` if Redis enqueue fails after the project/job rows have been saved. A queue submission failure is persisted as `FAILED`.
+
+## Generation job endpoint
+
+### `GET /api/generation-jobs/:jobId`
+
+Returns job status only when the job belongs to the current user. Unknown IDs and IDs owned by someone else both return `404 JOB_NOT_FOUND`.
+
+Example response:
+
+```json
+{
+  "job": {
+    "id": "cl...",
+    "status": "ACTIVE",
+    "currentStage": "infrastructure-check",
+    "progress": 50,
+    "attempts": 1,
+    "errorCode": null,
+    "errorMessage": null,
+    "result": null,
+    "project": { "id": "cl...", "title": "Space facts" }
+  }
+}
+```
+
+Job statuses are `QUEUED`, `ACTIVE`, `COMPLETED`, `FAILED`, and `CANCELLED`. BullMQ retries with exponential backoff; each status/result is persisted in PostgreSQL.

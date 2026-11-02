@@ -1,0 +1,13 @@
+{
+  "name": "@shorts/shared",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./queues": "./src/queues.js",
+    "./jobs": "./src/jobs.js"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  }
+}

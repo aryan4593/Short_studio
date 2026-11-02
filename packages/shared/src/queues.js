@@ -1,0 +1,9 @@
+export const GENERATION_QUEUE_NAME = "generation";
+export const GENERATION_CREATE_JOB = "generation.create";
+
+export const GENERATION_JOB_DEFAULTS = {
+  attempts: 4,
+  backoff: { type: "exponential", delay: 2_000 },
+  removeOnComplete: { age: 86_400, count: 1_000 },
+  removeOnFail: { age: 604_800 },
+};

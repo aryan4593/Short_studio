@@ -1,0 +1,19 @@
+{
+  "name": "@shorts/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/worker.js",
+    "start": "node src/worker.js"
+  },
+  "dependencies": {
+    "@shorts/database": "*",
+    "@shorts/shared": "*",
+    "bullmq": "^5.0.0",
+    "dotenv": "^16.4.0",
+    "ioredis": "^5.4.0",
+    "pino": "^9.0.0",
+    "zod": "^4.0.0"
+  }
+}

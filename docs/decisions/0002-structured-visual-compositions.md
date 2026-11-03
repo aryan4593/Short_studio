@@ -24,3 +24,11 @@ Use a versioned strict Zod composition schema and a mutable template/style regis
 - New categories and templates can be registered centrally without editing planner selection logic.
 - Visual continuity and a per-scene rationale are stored with each composition. Consecutive template repetition requires a rationale.
 - Composition JSON can evolve by adding a schema version and migration/compatibility handling; no media bytes are stored in the composition table.
+
+## Phase 3A.1 refinement
+
+- Schema 1.1 makes `templateConfig` authoritative for template-owned content. A deterministic JavaScript element builder compiles that config into positioned, styled, renderer-ready core elements; provider-supplied `elements` are supplemental visuals only. Validation checks every generated template role against the config.
+- Existing schema 1.0 compositions remain valid and readable. New planner output uses schema 1.1 without a database migration because compositions are stored as JSON.
+- Asset references distinguish unresolved requests, external provider IDs, and stored asset IDs. Legacy 1.0 `assetId` values remain opaque and are not reinterpreted.
+- Schema 1.1 adds richer backgrounds, element layers, purpose-specific animation timing/easing, and directional camera paths. Validation checks canvas bounds, approximate text-fit risk, animation duration, template requirements, and camera direction. Intentional overlaps remain allowed.
+- These are declarative composition instructions. No animation component, asset provider, or renderer is implemented by this refinement.

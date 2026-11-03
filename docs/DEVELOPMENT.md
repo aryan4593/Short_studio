@@ -101,7 +101,7 @@ ollama pull qwen2.5:7b
 
 If you choose a different model, change `OLLAMA_MODEL` and pull that model. The API and worker must be able to reach `OLLAMA_BASE_URL`.
 
-Provider calls time out after `LLM_TIMEOUT_MS` and retry HTTP 429, HTTP 5xx, and timeout failures up to `LLM_MAX_RETRIES` times with exponential backoff beginning at `LLM_RETRY_BASE_DELAY_MS`. Once the configured provider chain is exhausted, the job is marked failed instead of repeating the full chain through BullMQ. HTTP 401/403 fail immediately at each provider and advance to the next configured provider. Gemini 3 defaults to low thinking for shorter response times; set `GEMINI_THINKING_LEVEL` to `medium` or `high` when quality needs more reasoning.
+Provider calls time out after `LLM_TIMEOUT_MS`. Transient HTTP 429/5xx, timeout, and connection failures retry up to `LLM_MAX_RETRIES` times with exponential backoff beginning at `LLM_RETRY_BASE_DELAY_MS`; the default schedule is 1, 2, then 4 seconds. A provider `Retry-After` cooldown and `LLM_MIN_REQUEST_INTERVAL_MS` can make a retry wait longer. Daily quota exhaustion and non-transient HTTP errors do not use these retries. Once the configured provider chain is exhausted, the job is marked failed instead of immediately repeating the full chain through BullMQ. HTTP 401/403 fail immediately at each provider and advance to the next configured provider. Gemini 3 defaults to low thinking for shorter response times; set `GEMINI_THINKING_LEVEL` to `medium` or `high` when quality needs more reasoning.
 
 ### Mock provider (tests only)
 

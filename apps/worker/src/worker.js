@@ -25,6 +25,7 @@ worker.on("ready", () =>
       geminiKeyConfigured: Boolean(workerConfig.geminiApiKey),
       requestMinIntervalMs: workerConfig.llmMinRequestIntervalMs,
       maxProviderRetries: workerConfig.llmMaxRetries,
+      retryBaseDelayMs: workerConfig.llmRetryBaseDelayMs,
     },
     "Generation worker ready with provider configuration",
   ),

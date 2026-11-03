@@ -227,3 +227,80 @@ test("worker keeps retryable failures active until BullMQ exhausts attempts", as
   assert.equal(jobUpdates.at(-1).finishedAt, null);
   assert.deepEqual(compositionUpdates.at(-1), { status: "GENERATING", generationError: null });
 });
+
+test("worker stops retrying when a provider reports exhausted free daily quota", async () => {
+  const jobUpdates = [];
+  const database = {
+    generationJob: {
+      findFirst: async () => ({
+        id: "job-quota",
+        userId: "user-quota",
+        projectId: "project-quota",
+        input: { visualStyleId: "documentary" },
+        status: "ACTIVE",
+        startedAt: new Date(),
+      }),
+      update: async ({ data }) => jobUpdates.push(data),
+    },
+    generatedScript: {
+      findFirst: async () => ({
+        id: "script-quota",
+        projectId: "project-quota",
+        status: "APPROVED",
+        title: "Quota test",
+        originalPrompt: "A topic",
+        narration: "A sentence.",
+        project: { id: "project-quota", prompt: "A topic" },
+        scenes: [
+          {
+            id: "scene-quota",
+            narration: "A sentence.",
+            visualDescription: "A simple scene.",
+            mood: "calm",
+            duration: 8,
+          },
+        ],
+      }),
+    },
+    visualComposition: {
+      findMany: async () => [],
+      updateMany: async () => {},
+    },
+    $transaction: async (callback) =>
+      callback({
+        generationJob: { update: async ({ data }) => jobUpdates.push(data) },
+        visualComposition: { updateMany: async () => {} },
+      }),
+  };
+  const processor = createVisualPlanningProcessor({
+    database,
+    providerFactory: () => ({
+      async generateStructuredOutput() {
+        throw Object.assign(
+          new Error(
+            "All configured providers failed. Gemini quota exceeded for generate_content_free_tier_requests; requests per day limit exceeded.",
+          ),
+          { code: "LLM_PROVIDER_CHAIN_FAILED", status: 429 },
+        );
+      },
+    }),
+    log: { info() {} },
+  });
+
+  await assert.rejects(
+    processor({
+      data: {
+        generationJobId: "job-quota",
+        userId: "user-quota",
+        projectId: "project-quota",
+        generatedScriptId: "script-quota",
+      },
+      opts: { attempts: 6 },
+      attemptsMade: 0,
+      updateProgress: async () => {},
+    }),
+    /requests per day limit exceeded/u,
+  );
+  assert.equal(jobUpdates.at(-1).status, "FAILED");
+  assert.ok(jobUpdates.at(-1).finishedAt instanceof Date);
+});

@@ -13,6 +13,10 @@ export function createVisualPlanningProcessor({
 } = {}) {
   function isRetryableProviderFailure(error) {
     const status = error?.status;
+    const message = String(error?.message ?? "");
+    if (/free_tier_requests|requests per day limit exceeded|daily quota/iu.test(message)) {
+      return false;
+    }
     return (
       status === 429 ||
       status >= 500 ||
@@ -121,6 +125,8 @@ export function createVisualPlanningProcessor({
       await job.updateProgress(25);
       for (let index = 0; index < scenesToGenerate.length; index += 1) {
         const scene = scenesToGenerate[index];
+        const sceneNumber = script.scenes.findIndex(({ id }) => id === scene.id) + 1;
+        const sceneStartedAt = Date.now();
         const sceneIndex = script.scenes.findIndex(({ id }) => id === scene.id);
         const previousScene = script.scenes[sceneIndex - 1];
         const nextScene = script.scenes[sceneIndex + 1];
@@ -134,6 +140,16 @@ export function createVisualPlanningProcessor({
           ? (existingByScene.get(nextScene.id)?.templateId ?? null)
           : null;
         const provider = providerFactory();
+        log.info(
+          {
+            generationJobId: storedJob.id,
+            sceneId: scene.id,
+            sceneNumber,
+            sceneCount: targetScenes.length,
+            provider: provider.routeLabel ?? provider.name,
+          },
+          "Visual scene planning started",
+        );
         const plan = await generateVisualPlan({
           provider,
           input: {
@@ -190,7 +206,23 @@ export function createVisualPlanningProcessor({
             },
           }),
         );
-        await job.updateProgress(25 + Math.round(((index + 1) / scenesToGenerate.length) * 50));
+        const sceneProgress = 25 + Math.round(((index + 1) / scenesToGenerate.length) * 50);
+        await database.generationJob.update({
+          where: { id: storedJob.id },
+          data: { status: "ACTIVE", currentStage: "visual-planning", progress: sceneProgress },
+        });
+        await job.updateProgress(sceneProgress);
+        log.info(
+          {
+            generationJobId: storedJob.id,
+            sceneId: scene.id,
+            sceneNumber,
+            sceneCount: targetScenes.length,
+            durationMs: Date.now() - sceneStartedAt,
+            provider: provider.routeLabel ?? provider.name,
+          },
+          "Visual scene planning completed",
+        );
       }
 
       const completedSceneIds = targetScenes.map(({ id }) => id);

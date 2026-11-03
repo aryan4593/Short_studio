@@ -6,8 +6,35 @@ import { MockLLMProvider } from "../src/mockLLMProvider.js";
 import { OllamaProvider } from "../src/ollamaProvider.js";
 import { OpenRouterProvider } from "../src/openRouterProvider.js";
 import { requestJson } from "../src/errors.js";
+import { FallbackLLMProvider } from "../src/fallbackProvider.js";
 
 const jsonResult = { title: "A test", valid: true };
+
+test("fallback provider keeps correction calls on the provider that succeeded", async () => {
+  const calls = [];
+  const provider = new FallbackLLMProvider([
+    {
+      name: "groq",
+      model: "model-a",
+      generateStructuredOutput: async () => {
+        calls.push("groq");
+        return { valid: false };
+      },
+    },
+    {
+      name: "gemini",
+      model: "model-b",
+      generateStructuredOutput: async () => {
+        calls.push("gemini");
+        return { valid: true };
+      },
+    },
+  ]);
+
+  assert.deepEqual(await provider.generateStructuredOutput({}), { valid: false });
+  assert.deepEqual(await provider.generateStructuredOutput({ correction: true }), { valid: false });
+  assert.deepEqual(calls, ["groq", "groq"]);
+});
 
 test("Ollama provider sends a non-streaming structured chat and parses JSON", async () => {
   let sent;
@@ -227,6 +254,25 @@ test("429 and 500 retry with bounded exponential delays then return useful error
   );
 });
 
+test("transient server failures wait 1, 2, and 4 seconds before retrying", async () => {
+  let calls = 0;
+  const delays = [];
+  const value = await requestJson(
+    async () =>
+      ++calls < 4
+        ? new Response("temporary failure", { status: 500 })
+        : Response.json({ ok: true }),
+    "url",
+    {},
+    1000,
+    "test",
+    { maxRetries: 3, baseDelayMs: 1000, sleepFn: async (ms) => delays.push(ms) },
+  );
+  assert.deepEqual(value, { ok: true });
+  assert.equal(calls, 4);
+  assert.deepEqual(delays, [1_000, 2_000, 4_000]);
+});
+
 test("429 retry honors a provider cooldown embedded in its error message", async () => {
   let calls = 0;
   const delays = [];
@@ -249,23 +295,27 @@ test("429 retry honors a provider cooldown embedded in its error message", async
 });
 
 test("provider errors retain safe upstream quota details for diagnosis", async () => {
+  let calls = 0;
   await assert.rejects(
     requestJson(
-      async () =>
-        Response.json(
+      async () => {
+        calls += 1;
+        return Response.json(
           { error: { message: "Quota exceeded for generate_content_free_tier_requests." } },
           { status: 429 },
-        ),
+        );
+      },
       "url",
       {},
       1000,
       "Gemini",
-      { maxRetries: 0 },
+      { maxRetries: 3, baseDelayMs: 1, sleepFn: async () => {} },
     ),
     (error) =>
       error.code === "LLM_RATE_LIMITED" &&
       error.message.includes("generate_content_free_tier_requests"),
   );
+  assert.equal(calls, 1);
 });
 
 test("timeout failures retry with backoff and stop after the configured bound", async () => {

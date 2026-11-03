@@ -149,9 +149,11 @@ Requires a new `Idempotency-Key` UUID. Creates a new generation job using the st
 
 Saves no request body. Marks the caller-owned draft approved and makes it read-only. Repeated approval is idempotent.
 
-## Visual composition API (Phase 3A)
+## Visual composition API (Phase 3A / 3A.1)
 
 Visual planning is available only for approved scripts. All routes below are mounted under `/api/scripts/:scriptId/visual-compositions`, require the same authenticated owner as the script, and use asynchronous BullMQ processing for generation. Composition JSON is validated against the registered strict schema before it is stored or accepted from an edit.
+
+New planner output uses composition schema `1.1`. Template-owned visible content and layout are compiled from `templateConfig`; `elements` contains supplemental visuals. Schema 1.0 records remain readable and editable. Schema 1.1 checks element bounds, approximate text-fit risk, animation timing, camera paths, required template elements, and explicit asset state. Overlap is permitted for layered compositions.
 
 ### `GET /api/scripts/:scriptId/visual-compositions/templates`
 
@@ -179,7 +181,7 @@ Validates the request body against the versioned composition schema and verifies
 
 ### `PATCH /api/scripts/:scriptId/visual-compositions/scenes/:sceneId`
 
-Updates one existing composition after the same schema/scene checks. Unknown keys, unregistered templates/styles, unsupported element/animation types, and invalid template configuration are rejected. This edits structured data only; no animation code is executed.
+Updates one existing composition after the same schema/scene checks. Unknown keys, unregistered templates/styles, unsupported element/animation types, missing template-owned elements, bounds/timing problems, and invalid template configuration are rejected. Schema 1.1 assets distinguish unresolved requests, external provider IDs, and stored asset IDs; legacy 1.0 asset IDs remain opaque. This edits structured data only; no animation code is executed and no media is fetched.
 
 ## Script generation behavior
 

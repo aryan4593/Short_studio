@@ -47,13 +47,17 @@ export class FallbackLLMProvider {
         this.model = provider.model;
         this.routeLabel = provider.routeLabel ?? provider.name;
         this.fallbackUsed = providerIndex > 0;
-        this.#nextProviderIndex = providerIndex + 1;
+        // Keep retries/correction calls on the provider that just succeeded.
+        // Advance only when a provider call throws and the loop tries the next one.
+        this.#nextProviderIndex = providerIndex;
         return result;
       } catch (error) {
         lastError = error;
         failures.push(`${provider.routeLabel ?? provider.name}: ${safeFailure(error)}`);
       }
     }
+
+    this.#nextProviderIndex = this.providers.length;
 
     throw new LLMProviderError(`All configured LLM providers failed. ${failures.join(" | ")}`, {
       code: "LLM_PROVIDER_CHAIN_FAILED",

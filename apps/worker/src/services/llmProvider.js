@@ -15,8 +15,8 @@ export function createConfiguredLLMProvider(config = workerConfig) {
   const common = {
     timeoutMs: config.llmTimeoutMs,
     retryOptions: {
-      maxRetries: config.llmMaxRetries ?? 2,
-      baseDelayMs: config.llmRetryBaseDelayMs ?? 250,
+      maxRetries: config.llmMaxRetries ?? 3,
+      baseDelayMs: config.llmRetryBaseDelayMs ?? 1_000,
       minRequestIntervalMs: config.llmMinRequestIntervalMs ?? 2_000,
     },
   };

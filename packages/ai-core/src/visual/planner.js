@@ -12,6 +12,7 @@ import {
   visualElementTypes,
   visualTemplateRegistry,
 } from "./registries.js";
+import { buildTemplateElements } from "./templateElements.js";
 
 export class VisualPlanningError extends Error {
   constructor(message, options = {}) {
@@ -103,15 +104,19 @@ function scenesWithContext(scenes) {
 function buildSystemPrompt() {
   return [
     "You are a general-purpose visual planner for short explainer videos.",
+    "Priorities, in order: understand the narration; communicate the idea visually; choose the most suitable composition; create a clear hierarchy; add motion only when it helps explain; maintain visual continuity.",
+    "Make visually rich, scene-specific compositions when the idea benefits from them. Combine coordinated subject illustrations, particles or paths, counters, labels, and diagrams when those clarify meaning. Do not force complexity into a simple scene.",
+    "Avoid generic icon-only compositions when a concrete illustration, comparison, timeline, connected process, chart, map, or layered metaphor would explain the narration better.",
     "Choose what a viewer should see from the meaning of the topic and narration, not from a technology-first default.",
     "Return JSON matching the compact output contract in the planning brief. The server performs strict schema validation and permits only the listed keys, types, templates, and animations.",
     "Never produce HTML, CSS, JavaScript, executable code, arbitrary properties, or unsupported asset claims.",
-    "Prefer clear storytelling, simple illustrations, typography, maps, timelines, diagrams, charts, objects, or environments when they fit.",
+    "Prefer clear storytelling, illustrations, typography, maps, timelines, connected diagrams, charts, objects, and environments when they fit.",
     "Use devices, dashboards, code, and network visuals only when the topic genuinely concerns them.",
-    "A conceptual metaphor is allowed when a literal scene is hard to show. Keep compositions readable and avoid decorative complexity.",
+    "A conceptual metaphor is allowed when a literal scene is hard to show. Keep compositions readable; use foreground, midground, and background layers to create depth where useful.",
     "Keep palette, typography, illustration style, and recurring motifs consistent across the video.",
     "Avoid repeating the same template on consecutive scenes unless the narration needs a deliberate visual sequence.",
-    "Each composition must include a brief selectionRationale explaining why its treatment fits that specific scene.",
+    "Each composition must include a selectionRationale of at most 180 characters explaining why its treatment fits that specific scene.",
+    "For a single-scene request, compare templateId with adjacentTemplateIds. Avoid matching a neighboring template unless the narration benefits from a deliberate repeat; if you repeat it, explain the sequence or continuity reason in selectionRationale.",
     "Return one JSON object only. Do not add commentary or keys outside the output contract.",
   ].join(" ");
 }
@@ -125,6 +130,7 @@ function buildUserPrompt(input, correction = null) {
     supportedElementTypes: template.elementTypes,
     requiredConfig: template.requiredConfig,
     optionalConfig: template.optionalConfig,
+    defaultAnimation: template.defaultAnimation,
   }));
   const scenes = scenesWithContext(input.scenes);
   const selectedScenes = input.targetSceneId
@@ -148,7 +154,7 @@ function buildUserPrompt(input, correction = null) {
       "transition",
       "selectionRationale",
     ],
-    elementCommonKeys: ["id", "type", "position", "dimensions", "zIndex", "animation"],
+    elementCommonKeys: ["id", "type", "position", "dimensions", "zIndex", "layer", "animation"],
     elementSpecificKeys: {
       text: ["content", "style"],
       image: ["asset", "style"],
@@ -181,6 +187,48 @@ function buildUserPrompt(input, correction = null) {
           angle: 45,
         },
         {
+          type: "texture",
+          texture: "paper",
+          baseColor: continuity.palette.background,
+          opacity: 0.12,
+          scale: 1,
+        },
+        {
+          type: "pattern",
+          pattern: "dots",
+          foregroundColor: continuity.palette.primary,
+          backgroundColor: continuity.palette.background,
+          opacity: 0.1,
+          scale: 1,
+          angle: 0,
+        },
+        {
+          type: "layered",
+          layers: [
+            {
+              type: "gradient",
+              startColor: continuity.palette.background,
+              endColor: continuity.palette.primary,
+              angle: 45,
+            },
+            {
+              type: "pattern",
+              pattern: "dots",
+              foregroundColor: continuity.palette.accent,
+              backgroundColor: continuity.palette.background,
+              opacity: 0.12,
+              scale: 1,
+            },
+          ],
+        },
+        {
+          type: "image",
+          asset: { status: "unresolved", description: "An image of a relevant place or object" },
+          fit: "cover",
+          overlayColor: continuity.palette.background,
+          overlayOpacity: 0.2,
+        },
+        {
           type: "illustration",
           description: "visual description",
           overlayColor: continuity.palette.accent,
@@ -199,7 +247,7 @@ function buildUserPrompt(input, correction = null) {
           },
         },
         image: {
-          asset: { description: "Mountain at sunrise" },
+          asset: { status: "unresolved", description: "Mountain at sunrise" },
           style: { fit: "cover", opacity: 1, cornerRadius: 0 },
         },
         icon: { iconName: "mountain", style: { color: "#FFFFFF", size: 64, strokeWidth: 2 } },
@@ -226,14 +274,23 @@ function buildUserPrompt(input, correction = null) {
         },
         device: {
           deviceType: "phone",
-          screen: { title: "Example", text: "Screen text" },
+          screen: { title: "Example", text: "Screen text", actions: ["Continue"] },
           style: { frameColor: "#222222", screenColor: "#FFFFFF" },
         },
         background: {
-          asset: { description: "Paper texture" },
+          asset: { status: "unresolved", description: "Paper texture" },
           style: { opacity: 1, fit: "cover" },
         },
       },
+      assetReference: [
+        { status: "unresolved", description: "A textual request; no image is available yet" },
+        { status: "provider-asset", provider: "provider-name", providerAssetId: "provider-id" },
+        {
+          status: "stored",
+          storageAssetId: "stored-asset-id",
+          providerAssetId: "optional-provider-id",
+        },
+      ],
       allowedValues: {
         typographyHeading: ["sans", "serif", "display", "mono"],
         typographyBody: ["sans", "serif", "mono"],
@@ -252,42 +309,124 @@ function buildUserPrompt(input, correction = null) {
         textWeight: ["regular", "medium", "semibold", "bold"],
         textAlign: ["left", "center", "right"],
         fit: ["cover", "contain"],
-        shape: ["rectangle", "circle", "line", "arrow", "callout", "star"],
-        diagramType: ["flow", "cycle", "hierarchy", "venn", "network", "labeled-object"],
+        shape: ["rectangle", "circle", "ellipse", "line", "arrow", "callout", "star"],
+        diagramType: [
+          "flow",
+          "cycle",
+          "hierarchy",
+          "venn",
+          "network",
+          "labeled-object",
+          "timeline",
+          "comparison",
+        ],
+        backgroundType: [
+          "solid",
+          "gradient",
+          "texture",
+          "pattern",
+          "layered",
+          "image",
+          "illustration",
+        ],
+        assetStatus: ["unresolved", "provider-asset", "stored"],
         chartType: ["bar", "line", "pie", "donut", "number"],
         deviceType: ["phone", "tablet", "laptop", "desktop"],
         animationType: visualAnimationTypes,
         easing: ["linear", "ease", "ease-in", "ease-out", "ease-in-out"],
         direction: ["up", "down", "left", "right"],
-        cameraMovement: ["static", "pan", "zoom", "tilt", "parallax"],
+        cameraMovement: [
+          "static",
+          "zoom-in",
+          "zoom-out",
+          "pan-left",
+          "pan-right",
+          "pan-up",
+          "pan-down",
+          "follow",
+        ],
         transitionType: ["cut", "fade", "wipe", "slide", "zoom"],
       },
       animation: {
         compositionShape: {
-          entry: { type: "fade", durationMs: 400 },
-          exit: { type: "fade", durationMs: 300 },
+          entry: {
+            type: "reveal",
+            direction: "up",
+            durationMs: 400,
+            delayMs: 0,
+            easing: "ease-out",
+          },
+          exit: { type: "fade", durationMs: 300, delayMs: 0, easing: "ease-in" },
         },
         elementVariants: [
           { type: "none" },
-          { type: "fade", durationMs: 500 },
-          { type: "slide", durationMs: 500, direction: "up" },
-          { type: "scale", durationMs: 500, from: 0.8 },
-          { type: "typewriter", durationMs: 900 },
-          { type: "count-up", durationMs: 900 },
-          { type: "draw", durationMs: 800 },
-          { type: "pulse", durationMs: 500, repeats: 1 },
-          { type: "float", durationMs: 700, direction: "up" },
-          { type: "reveal", durationMs: 700, direction: "up" },
-          { type: "parallax", durationMs: 700, strength: 0.2 },
-          { type: "pop", durationMs: 400 },
+          {
+            type: "slide-in",
+            durationMs: 500,
+            direction: "up",
+            distance: 16,
+            delayMs: 0,
+            easing: "ease-out",
+          },
+          { type: "scale-in", durationMs: 500, from: 0.8, delayMs: 0, easing: "ease-out" },
+          {
+            type: "rotate",
+            durationMs: 650,
+            degrees: 12,
+            direction: "clockwise",
+            delayMs: 0,
+            easing: "ease-in-out",
+          },
+          { type: "typewriter", durationMs: 900, delayMs: 0, easing: "linear" },
+          { type: "counter", durationMs: 900, from: 0, to: 100, delayMs: 0, easing: "ease-out" },
+          { type: "draw-line", durationMs: 800, delayMs: 0, easing: "ease-in-out" },
+          { type: "pulse", durationMs: 500, repeats: 1, delayMs: 0, easing: "ease-in-out" },
+          {
+            type: "orbit",
+            durationMs: 1_200,
+            center: { x: 50, y: 50 },
+            radius: 24,
+            revolutions: 1,
+            delayMs: 0,
+            easing: "linear",
+          },
+          { type: "reveal", durationMs: 700, direction: "up", delayMs: 0, easing: "ease-out" },
+          {
+            type: "stagger",
+            groupId: "labels",
+            intervalMs: 100,
+            durationMs: 450,
+            delayMs: 0,
+            easing: "ease-out",
+          },
+          { type: "parallax", durationMs: 700, strength: 0.2, delayMs: 0, easing: "ease-in-out" },
+          {
+            type: "camera-zoom",
+            durationMs: 900,
+            fromScale: 1,
+            toScale: 1.15,
+            delayMs: 0,
+            easing: "ease-in-out",
+          },
+          {
+            type: "camera-pan",
+            durationMs: 900,
+            from: { x: 52, y: 50 },
+            to: { x: 48, y: 50 },
+            delayMs: 0,
+            easing: "ease-in-out",
+          },
+          { type: "pop", durationMs: 400, delayMs: 0, easing: "ease-out" },
         ],
-        sharedOptionalFields: { delayMs: 0, easing: "ease-out" },
+        sharedTimingFields: { durationMs: "required for motion", delayMs: 0, easing: "ease-out" },
       },
       camera: {
         movement: "static",
         start: { x: 50, y: 50, scale: 1 },
         end: { x: 50, y: 50, scale: 1 },
         durationMs: 8000,
+        delayMs: 0,
+        easing: "ease-in-out",
       },
       transition: { type: "cut", durationMs: 0 },
       elementOuterFields: {
@@ -299,44 +438,48 @@ function buildUserPrompt(input, correction = null) {
       },
       compositionExample: {
         sceneId: sampleScene.sceneId,
-        schemaVersion: "1.0",
+        schemaVersion: "1.1",
         duration: sampleScene.duration,
         aspectRatio: "9:16",
-        templateId: "IconAnimation",
-        templateConfig: { iconName: "example-object", label: "Example concept" },
-        background: { type: "solid", color: continuity.palette.background },
-        elements: [
-          {
-            id: "example-object",
-            type: "icon",
-            iconName: "example-object",
-            label: "Example concept",
-            position: { x: 50, y: 45 },
-            dimensions: { width: 24, height: 18 },
-            style: { color: continuity.palette.primary, size: 64, strokeWidth: 2 },
-            animation: { type: "pop", durationMs: 400 },
-            zIndex: 1,
-          },
-        ],
+        templateId: "TitleReveal",
+        templateConfig: {
+          title: "A thought crosses rooms",
+          subtitle: "A change of environment can change context",
+        },
+        background: {
+          type: "gradient",
+          startColor: continuity.palette.background,
+          endColor: continuity.palette.primary,
+          angle: 45,
+        },
+        elements: [],
         animation: {
-          entry: { type: "fade", durationMs: 400 },
-          exit: { type: "fade", durationMs: 300 },
+          entry: {
+            type: "reveal",
+            direction: "up",
+            durationMs: 400,
+            delayMs: 0,
+            easing: "ease-out",
+          },
+          exit: { type: "fade", durationMs: 300, delayMs: 0, easing: "ease-in" },
         },
         camera: {
           movement: "static",
           start: { x: 50, y: 50, scale: 1 },
           end: { x: 50, y: 50, scale: 1 },
           durationMs: Math.min(sampleScene.duration * 1000, 10_000),
+          delayMs: 0,
+          easing: "ease-in-out",
         },
         transition: { type: "cut", durationMs: 0 },
-        selectionRationale: "A simple icon gives the viewer a clear visual anchor for the idea.",
+        selectionRationale:
+          "Layered typography explains the scene's central idea before its supporting detail.",
       },
     },
   };
   const brief = {
     projectTopic: input.projectTopic,
     scriptTitle: input.scriptTitle,
-    completeNarration: input.narration,
     requestedVisualStyle: { ...style, defaultPalette: style.defaultPalette },
     existingContinuity: continuity,
     adjacentTemplateIds: input.adjacentTemplateIds ?? null,
@@ -345,14 +488,18 @@ function buildUserPrompt(input, correction = null) {
   };
   const parts = [
     "Create a coherent visual plan for these script scenes.",
-    "Analyze topic and scene meaning first; template examples are guidance, not rigid rules.",
-    "Choose only elements that directly clarify or strengthen the story. A brief explanation of the fit is required.",
-    "Follow fieldShapes exactly. Objects are strict: do not add aliases or extra fields. In particular, background must use one listed type (its color is not under style), image assets use asset.description (never src), and composition animation has entry and exit objects (never animation.type).",
+    "First understand exactly what the narration means. Then choose the visual idea, the best template, a clear hierarchy, purposeful motion, and continuity in that order.",
+    "Prefer several coordinated visual elements when they improve explanation: a detailed subject illustration, contextual particles or paths, a counter, and short supporting labels can work together. Do not force complexity into a simple scene.",
+    "For example, when explaining the Sun's mass, a visible number counter can be supported by an unresolved Sun-image request, a few orbiting particles, and concise scale labels. Use those only if they help the narration; never copy them into unrelated scenes.",
+    "Avoid repetitive generic icon-only compositions. Do not use phones, dashboards, computer screens, code, or technology graphics unless the subject genuinely concerns them.",
+    "templateConfig is the sole source of truth for the selected template's content and layout. The server compiles its required visible elements from that config. Return elements only as additional supporting visuals; do not duplicate template titles, points, events, steps, map data, screen content, number values, or CTA messages.",
+    "Choose a background that matches requestedVisualStyle and existingContinuity. Foreground, midground, and background layers may add depth where helpful. illustration.description is a vector illustration request, not a supplied raster. Image assets use explicit asset status: unresolved descriptions/generation requests, providerAssetId from an external provider, or storageAssetId for a stored asset. Never claim that text alone is an available image.",
+    "Follow fieldShapes exactly. Objects are strict: do not add aliases or extra fields. Background and camera examples define exact shapes; the server generates template-owned elements and validates support elements.",
     "Values in allowedValues are choices, not literal output strings. Copy the structure of the valid examples and use appropriate real content. Omit optional fields when they are not needed.",
     "compositionExample only illustrates valid JSON shape; replace its scene content and choose a suitable registered template. Return exactly one composition for every requested scene.",
     "Return existingContinuity unchanged as visualContinuity. It is already configured for the selected style and keeps all scenes visually consistent.",
-    "For every element, use normalized x/y position and width/height in percentages of the 9:16 canvas. Keep IDs unique per scene.",
-    "Use the requested scene duration, one clear primary message, and a transition that respects adjacent scenes.",
+    "For every element, x/y is its center and width/height are percentages of the 9:16 canvas. Keep the complete box within 0–100 bounds and IDs unique. Overlap is allowed for intentional foreground/background layers; use zIndex and layer to establish depth.",
+    "Use the requested scene duration, one clear primary message, a sensible camera path with matching start/end values, and a transition that respects adjacent scenes.",
     `Visual planning brief: ${JSON.stringify(brief)}`,
   ];
   if (correction) {
@@ -373,6 +520,88 @@ function validationIssues(error) {
     return error.issues.map((issue) => `${issue.path.join(".") || "response"}: ${issue.message}`);
   }
   return null;
+}
+
+function backgroundStyleForType(type) {
+  return {
+    solid: "solid",
+    gradient: "gradient",
+    texture: "textured",
+    pattern: "textured",
+    illustration: "environmental",
+    image: "environmental",
+  }[type];
+}
+
+function backgroundForStyle(backgroundStyle, continuity, scene) {
+  const palette = continuity.palette;
+  if (backgroundStyle === "solid") return { type: "solid", color: palette.background };
+  if (backgroundStyle === "gradient") {
+    return {
+      type: "gradient",
+      startColor: palette.background,
+      endColor: palette.primary,
+      angle: 45,
+    };
+  }
+  if (backgroundStyle === "textured") {
+    return {
+      type: "texture",
+      texture: "grain",
+      baseColor: palette.background,
+      opacity: 0.12,
+      scale: 1,
+    };
+  }
+  return {
+    type: "illustration",
+    description: `Subtle vector illustration inspired by: ${scene.visualDescription}`.slice(0, 300),
+    overlayColor: palette.background,
+    overlayOpacity: 0.12,
+  };
+}
+
+function backgroundLayerForStyle(backgroundStyle, continuity, scene) {
+  if (backgroundStyle !== "environmental") {
+    const background = backgroundForStyle(backgroundStyle, continuity, scene);
+    return { ...background, layer: "background", zIndex: 0, opacity: background.opacity ?? 1 };
+  }
+  return {
+    type: "image",
+    asset: {
+      status: "unresolved",
+      description: `A background image for: ${scene.visualDescription}`.slice(0, 300),
+      generationRequest:
+        `Create a subtle, subject-relevant background for: ${scene.visualDescription}`.slice(
+          0,
+          500,
+        ),
+    },
+    fit: "cover",
+    layer: "background",
+    zIndex: 0,
+    opacity: 0.16,
+  };
+}
+
+function normalizeBackground(background, continuity, scene) {
+  const targetStyle = continuity.backgroundStyle;
+  if (background.type === "layered") {
+    const firstLayer = background.layers[0];
+    if (backgroundStyleForType(firstLayer?.type) !== targetStyle) {
+      return {
+        ...background,
+        layers: [
+          backgroundLayerForStyle(targetStyle, continuity, scene),
+          ...background.layers.slice(1),
+        ],
+      };
+    }
+    return background;
+  }
+  return backgroundStyleForType(background.type) === targetStyle
+    ? background
+    : backgroundForStyle(targetStyle, continuity, scene);
 }
 
 function validateResponse(raw, input) {
@@ -409,12 +638,80 @@ function validateResponse(raw, input) {
       );
     }
     const template = visualTemplateRegistry.get(draft.templateId);
+    if (!template) throw new VisualPlanningError(`Unknown visual template: ${draft.templateId}.`);
+    const templateConfig = template.configurationSchema.parse(draft.templateConfig);
     const supportedTypes = new Set(template?.elementTypes ?? []);
-    const compatibleElements = draft.elements.filter((element) => supportedTypes.has(element.type));
-    const normalizedDraft =
-      compatibleElements.length > 0 && compatibleElements.length < draft.elements.length
-        ? { ...draft, elements: compatibleElements }
-        : draft;
+    const templateElements = buildTemplateElements(
+      draft.templateId,
+      templateConfig,
+      checkedContinuity.palette,
+      sourceScene.duration,
+      template.defaultAnimation,
+    );
+    const templateText = new Set(
+      templateElements
+        .filter((element) => element.type === "text")
+        .map(({ content }) => content.trim().toLocaleLowerCase()),
+    );
+    const templateTypes = new Set(templateElements.map(({ type }) => type));
+    const templateOwnedSingletonTypes = new Set(["diagram", "map", "device"]);
+    const reservedIds = new Set(templateElements.map(({ id }) => id));
+    const supportElements = draft.elements
+      .filter((element) => supportedTypes.has(element.type) && !element.templateRole)
+      .filter(
+        (element) =>
+          !(templateOwnedSingletonTypes.has(element.type) && templateTypes.has(element.type)),
+      )
+      .filter(
+        (element) =>
+          !(
+            element.type === "text" && templateText.has(element.content.trim().toLocaleLowerCase())
+          ),
+      )
+      .map((element) => {
+        const { templateRole: _templateRole, ...support } = element;
+        if (!reservedIds.has(support.id)) {
+          reservedIds.add(support.id);
+          return support;
+        }
+        const renamedId = `support-${support.id}`.slice(0, 50);
+        reservedIds.add(renamedId);
+        return { ...support, id: renamedId };
+      })
+      .slice(0, Math.max(0, 30 - templateElements.length));
+    const sceneDurationMs = sourceScene.duration * 1_000;
+    const cameraDurationMs = Math.min(draft.camera.durationMs, sceneDurationMs);
+    const sceneIndex = input.scenes.findIndex(({ sceneId }) => sceneId === draft.sceneId);
+    const previousTemplateId = input.targetSceneId
+      ? input.adjacentTemplateIds?.previous
+      : response.compositions[sceneIndex - 1]?.templateId;
+    const nextTemplateId = input.targetSceneId
+      ? input.adjacentTemplateIds?.next
+      : response.compositions[sceneIndex + 1]?.templateId;
+    const repeatsNeighbor = [previousTemplateId, nextTemplateId].includes(draft.templateId);
+    const rationaleLimit = repeatsNeighbor ? 220 : 300;
+    let selectionRationale = draft.selectionRationale.trim().slice(0, rationaleLimit).trimEnd();
+    if (
+      repeatsNeighbor &&
+      !/\b(repeat|repeated|continuity|sequence|intentional|same visual)\b/iu.test(
+        selectionRationale,
+      )
+    ) {
+      selectionRationale = `${selectionRationale} Intentional repetition maintains continuity across the sequence.`;
+    }
+    const normalizedDraft = {
+      ...draft,
+      schemaVersion: "1.1",
+      templateConfig,
+      selectionRationale,
+      background: normalizeBackground(draft.background, checkedContinuity, sourceScene),
+      camera: {
+        ...draft.camera,
+        durationMs: cameraDurationMs,
+        delayMs: Math.min(draft.camera.delayMs ?? 0, sceneDurationMs - cameraDurationMs),
+      },
+      elements: [...templateElements, ...supportElements],
+    };
     return visualCompositionSchema.parse({
       ...normalizedDraft,
       visualStyleId: input.visualStyleId,

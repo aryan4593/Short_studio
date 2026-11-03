@@ -47,14 +47,14 @@ function statusCode(status) {
   return "LLM_HTTP_ERROR";
 }
 
-/** HTTP boundary shared by providers; retries are bounded and never switch providers. */
+/** HTTP boundary shared by providers; transient errors use 1s, 2s, 4s exponential waits by default. */
 export async function requestJson(
   fetchFn,
   url,
   options,
   timeoutMs,
   providerName,
-  { maxRetries = 2, baseDelayMs = 250, minRequestIntervalMs = 0, sleepFn = wait } = {},
+  { maxRetries = 3, baseDelayMs = 1_000, minRequestIntervalMs = 0, sleepFn = wait } = {},
 ) {
   for (let attempt = 0; ; attempt += 1) {
     let response;
@@ -63,7 +63,16 @@ export async function requestJson(
       response = await fetchFn(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
     } catch (cause) {
       const isTimeout = cause?.name === "TimeoutError" || cause?.name === "AbortError";
-      const retryable = isTimeout && attempt < maxRetries;
+      const isConnectionFailure =
+        cause instanceof TypeError ||
+        [
+          "ECONNRESET",
+          "ECONNREFUSED",
+          "EAI_AGAIN",
+          "ENOTFOUND",
+          "UND_ERR_CONNECT_TIMEOUT",
+        ].includes(cause?.code);
+      const retryable = (isTimeout || isConnectionFailure) && attempt < maxRetries;
       if (retryable) {
         await sleepFn(baseDelayMs * 2 ** attempt);
         continue;
@@ -91,7 +100,13 @@ export async function requestJson(
           : retryMessage
             ? Number(retryMessage[1]) * 1_000
             : null;
-      const retryable = (response.status === 429 || response.status >= 500) && attempt < maxRetries;
+      const isDailyQuotaExhausted =
+        typeof providerMessage === "string" &&
+        /free_tier_requests|requests per day limit exceeded|daily quota/iu.test(providerMessage);
+      const retryable =
+        (response.status === 429 || response.status >= 500) &&
+        !isDailyQuotaExhausted &&
+        attempt < maxRetries;
       if (retryable) {
         await sleepFn(retryAfterMs ? Math.min(retryAfterMs, 60_000) : baseDelayMs * 2 ** attempt);
         continue;

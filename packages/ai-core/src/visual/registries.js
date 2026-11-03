@@ -16,20 +16,31 @@ export const visualAnimationTypes = [
   "none",
   "fade",
   "slide",
+  "slide-in",
   "scale",
+  "scale-in",
+  "rotate",
   "typewriter",
   "count-up",
+  "counter",
   "draw",
+  "draw-line",
   "pulse",
+  "orbit",
   "float",
   "reveal",
+  "stagger",
   "parallax",
   "pop",
+  "camera-zoom",
+  "camera-pan",
 ];
 
 const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/u);
 const textSchema = z.string().trim().min(1).max(300);
+const mapRouteLabel = z.string().trim().min(1).max(80);
 const stringList = z.array(z.string().trim().min(1).max(120)).max(12);
+const comparisonPoints = z.array(z.string().trim().min(1).max(120)).max(4);
 const timelineEventSchema = z
   .object({
     label: z.string().trim().min(1).max(80),
@@ -74,17 +85,26 @@ const visualConfigFields = {
   events: z.array(timelineEventSchema).min(2).max(8),
   leftLabel: textSchema,
   rightLabel: textSchema,
-  leftPoints: stringList,
-  rightPoints: stringList,
+  leftPoints: comparisonPoints,
+  rightPoints: comparisonPoints,
   steps: z.array(processStepSchema).min(2).max(8),
-  region: textSchema,
+  region: mapRouteLabel,
   locations: z.array(locationSchema).min(1).max(12),
-  paths: z.array(z.object({ from: textSchema, to: textSchema }).strict()).max(12),
+  paths: z.array(z.object({ from: mapRouteLabel, to: mapRouteLabel }).strict()).max(12),
   deviceType: z.enum(["phone", "tablet", "laptop", "desktop"]),
   screenTitle: z.string().trim().max(100),
-  screenText: z.string().trim().max(500),
-  actions: stringList,
-  diagramType: z.enum(["flow", "cycle", "hierarchy", "venn", "network", "labeled-object"]),
+  screenText: z.string().trim().max(300),
+  actions: z.array(z.string().trim().min(1).max(50)).max(3),
+  diagramType: z.enum([
+    "flow",
+    "cycle",
+    "hierarchy",
+    "venn",
+    "network",
+    "labeled-object",
+    "timeline",
+    "comparison",
+  ]),
   nodes: z.array(diagramNodeSchema).min(2).max(12),
   edges: z.array(diagramEdgeSchema).max(20),
   iconName: z
@@ -110,10 +130,10 @@ const templateDefinitions = [
     id: "TitleReveal",
     category: "typography",
     description: "Reveal a topic title with a short supporting line.",
-    elementTypes: ["text", "shape", "background", "icon"],
+    elementTypes: ["text", "shape", "background", "icon", "image"],
     requiredConfig: ["title"],
     optionalConfig: ["subtitle", "overline"],
-    defaultAnimation: { type: "fade", durationMs: 500, delayMs: 0 },
+    defaultAnimation: { type: "reveal", direction: "up", durationMs: 500, delayMs: 0 },
   },
   {
     id: "KineticText",
@@ -128,10 +148,10 @@ const templateDefinitions = [
     id: "NumberCounter",
     category: "data",
     description: "Make a meaningful number easy to compare or remember.",
-    elementTypes: ["text", "chart", "shape", "background"],
+    elementTypes: ["text", "chart", "shape", "image", "icon", "background"],
     requiredConfig: ["value", "label"],
     optionalConfig: ["unit", "prefix"],
-    defaultAnimation: { type: "count-up", durationMs: 900, delayMs: 0 },
+    defaultAnimation: { type: "counter", from: 0, to: 0, durationMs: 900, delayMs: 0 },
   },
   {
     id: "Timeline",
@@ -140,7 +160,7 @@ const templateDefinitions = [
     elementTypes: ["text", "shape", "diagram", "background"],
     requiredConfig: ["events"],
     optionalConfig: [],
-    defaultAnimation: { type: "draw", durationMs: 800, delayMs: 0 },
+    defaultAnimation: { type: "draw-line", durationMs: 800, delayMs: 0 },
   },
   {
     id: "Comparison",
@@ -149,7 +169,13 @@ const templateDefinitions = [
     elementTypes: ["text", "shape", "image", "icon", "background"],
     requiredConfig: ["leftLabel", "rightLabel"],
     optionalConfig: ["leftPoints", "rightPoints"],
-    defaultAnimation: { type: "slide", durationMs: 500, delayMs: 0, direction: "right" },
+    defaultAnimation: {
+      type: "slide-in",
+      durationMs: 500,
+      delayMs: 0,
+      direction: "right",
+      distance: 12,
+    },
   },
   {
     id: "ProcessFlow",
@@ -158,7 +184,7 @@ const templateDefinitions = [
     elementTypes: ["text", "shape", "diagram", "icon", "background"],
     requiredConfig: ["steps"],
     optionalConfig: [],
-    defaultAnimation: { type: "draw", durationMs: 700, delayMs: 0 },
+    defaultAnimation: { type: "draw-line", durationMs: 700, delayMs: 0 },
   },
   {
     id: "MapAnimation",
@@ -167,7 +193,7 @@ const templateDefinitions = [
     elementTypes: ["map", "text", "icon", "shape", "background"],
     requiredConfig: ["region", "locations"],
     optionalConfig: ["paths"],
-    defaultAnimation: { type: "reveal", durationMs: 700, delayMs: 0 },
+    defaultAnimation: { type: "reveal", direction: "up", durationMs: 700, delayMs: 0 },
   },
   {
     id: "DeviceMockup",
@@ -176,7 +202,7 @@ const templateDefinitions = [
     elementTypes: ["device", "text", "icon", "shape", "background"],
     requiredConfig: ["deviceType", "screenTitle"],
     optionalConfig: ["screenText", "actions"],
-    defaultAnimation: { type: "scale", durationMs: 500, delayMs: 0 },
+    defaultAnimation: { type: "scale-in", from: 0.8, durationMs: 500, delayMs: 0 },
   },
   {
     id: "Diagram",
@@ -185,16 +211,16 @@ const templateDefinitions = [
     elementTypes: ["diagram", "text", "shape", "icon", "background"],
     requiredConfig: ["diagramType", "nodes"],
     optionalConfig: ["edges"],
-    defaultAnimation: { type: "draw", durationMs: 800, delayMs: 0 },
+    defaultAnimation: { type: "draw-line", durationMs: 800, delayMs: 0 },
   },
   {
     id: "IconAnimation",
     category: "illustration",
     description: "Give one important object or concept a clear visual beat.",
-    elementTypes: ["icon", "text", "shape", "background"],
+    elementTypes: ["icon", "text", "shape", "background", "image"],
     requiredConfig: ["iconName"],
     optionalConfig: ["label"],
-    defaultAnimation: { type: "pop", durationMs: 400, delayMs: 0 },
+    defaultAnimation: { type: "scale-in", from: 0.75, durationMs: 500, delayMs: 0 },
   },
   {
     id: "QuoteReveal",
@@ -203,7 +229,7 @@ const templateDefinitions = [
     elementTypes: ["text", "shape", "background", "image"],
     requiredConfig: ["quote"],
     optionalConfig: ["attribution"],
-    defaultAnimation: { type: "fade", durationMs: 600, delayMs: 0 },
+    defaultAnimation: { type: "reveal", direction: "up", durationMs: 600, delayMs: 0 },
   },
   {
     id: "ClosingCTA",
@@ -212,7 +238,7 @@ const templateDefinitions = [
     elementTypes: ["text", "icon", "shape", "background"],
     requiredConfig: ["message"],
     optionalConfig: ["prompt"],
-    defaultAnimation: { type: "fade", durationMs: 500, delayMs: 0 },
+    defaultAnimation: { type: "reveal", direction: "up", durationMs: 500, delayMs: 0 },
   },
 ];
 
@@ -286,6 +312,7 @@ export const visualStyles = [
       primary: "#6478FF",
       accent: "#3DD6C6",
     },
+    backgroundStyle: "gradient",
   },
   {
     id: "minimalist",
@@ -296,6 +323,7 @@ export const visualStyles = [
       primary: "#435B52",
       accent: "#D88D55",
     },
+    backgroundStyle: "textured",
   },
   {
     id: "cinematic",
@@ -306,6 +334,7 @@ export const visualStyles = [
       primary: "#B86B52",
       accent: "#D5B66C",
     },
+    backgroundStyle: "gradient",
   },
   {
     id: "documentary",
@@ -316,6 +345,7 @@ export const visualStyles = [
       primary: "#526B55",
       accent: "#B76E42",
     },
+    backgroundStyle: "environmental",
   },
   {
     id: "colorful-educational",
@@ -326,6 +356,7 @@ export const visualStyles = [
       primary: "#5568E8",
       accent: "#F17854",
     },
+    backgroundStyle: "gradient",
   },
   {
     id: "clean-corporate",
@@ -336,6 +367,7 @@ export const visualStyles = [
       primary: "#287BA1",
       accent: "#E4A84B",
     },
+    backgroundStyle: "gradient",
   },
 ];
 
@@ -356,6 +388,7 @@ export function registerVisualStyle(style) {
           accent: hexColorSchema,
         })
         .strict(),
+      backgroundStyle: z.enum(["solid", "gradient", "textured", "environmental"]).optional(),
     })
     .strict()
     .parse(style);

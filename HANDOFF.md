@@ -4,13 +4,17 @@ Update this document when work starts, pauses, or finishes so another agent can 
 
 ## Current objective
 
-Implement Phase 3A visual planning and composition schema on top of the existing Phase 1/2 architecture. Do not implement rendering, media providers, voice, subtitles, or publishing.
+Refine Phase 3A composition quality and validation (Phase 3A.1). Do not implement rendering, media providers, voice, subtitles, or publishing.
 
 ## Current work
 
+- Updated provider retry pacing per user request: transient HTTP 429/5xx, request timeouts, and connection failures now default to three retries with 1s/2s/4s exponential delays. Provider `Retry-After` and the configured minimum request interval still take precedence when they require a longer wait; daily quota exhaustion and permanent HTTP errors stop without retry. Local `.env` and `.env.example` use the new settings, worker startup logs the effective retry base delay, and provider tests cover the exact schedule and quota behavior. Full unit tests, lint, formatting, and diff checks pass. Worker was restarted by Node watch after code changes; there were no queued/active database jobs before the settings change.
+- Follow-up to the latency issue: verified API liveness/readiness and confirmed PostgreSQL/Redis are healthy. Recent scene regeneration requests were processed but rejected locally: one model rationale exceeded 300 characters, another repeated an adjacent template without an explicit rationale. Planner prompt now states the rationale length and adjacent-template rule; overlong rationales are bounded and repeated-template rationales receive a concise continuity explanation while composition quality guidance remains in the prompt. Regression tests, full unit suite, lint, formatting, and diff checks pass. No provider request was initiated during this follow-up.
+- Investigated slow all-scenes generation using the active persisted job `cmw0j1zej000dnbia2qk3ff5i`: six queue attempts produced only two READY scenes. Groq reported an 8,141-token request against an 8,000 TPM limit; after removing duplicate whole-script narration from each single-scene prompt, two scenes completed. The remaining requests hit Gemini's exhausted free-tier daily request quota. Also fixed provider failover advancing after a successful response, which had routed schema-correction calls from Groq to Gemini unnecessarily. Daily quota exhaustion now stops BullMQ retries, prompt context is smaller, and each scene's progress/timing is logged and persisted. Unit tests/lint/format/diff checks pass. The failed job retains scenes 1–2; no new live provider generation was initiated.
+- Completed Phase 3A.1 composition quality improvements. Schema 1.1 compiles template-owned elements from authoritative config, expands supported backgrounds/layers/assets/motion/camera, prompts for narrative-led richness, and validates bounds/text-fit/timing/template consistency. All 12 built-in template configs have change-detection tests; schema 1.0 remains compatible. `npm test`, lint, format check, and web build pass. No renderer or live media provider was added.
 - Investigated repeated scene failures after adding delayed retry/resume. The local `.env` safely reports `LLM_PROVIDER=groq`, `LLM_FALLBACK_PROVIDER=gemini`, two Groq keys and a Gemini key configured, but the user's errors mention only Gemini, which does not match this provider chain. No app worker process is running in the inspected workspace at this point. Likely the reported requests came from a stale/different worker process or another environment; verify the worker startup log shows `provider=groq`, `fallbackProvider=gemini`, `groqKeysConfigured=2`, then submit a new scene retry. Do not reveal `.env` values or keys.
 - Fixed partial visual-plan failure on transient provider outages: provider-chain HTTP 429/5xx, timeouts, and connection failures now remain retryable; visual jobs use six attempts with exponential 15-second backoff. Whole-plan resubmission preserves READY scenes, and the worker skips them while planning only missing/failed scenes. Worker retry-stage status also identifies visual planning correctly. Full unit tests, lint, formatting, and diff checks pass; no live Gemini request was made. A failed historical job needs a new “Generate all scenes” request to resume; READY scene JSON is retained.
-- Fixed script generation failures caused by models omitting `callToAction`, `description`, or `hashtags`. Missing values are now completed deterministically from the request/title/hook before strict schema validation; the CTA respects `includeCallToAction` and `callToActionPreference`. Regression tests cover omitted fields and CTA settings. Focused script tests and lint passed; format check is being rerun after formatting the test file. A new generation job is required to retry an already failed job.
+- Fixed script generation failures caused by models omitting `callToAction`, `description`, or `hashtags`. Missing values are now completed deterministically from the request/title/hook before strict schema validation; the CTA respects `includeCallToAction` and `callToActionPreference`. Regression tests cover omitted fields and CTA settings. Script tests, lint, and format checks passed. A new generation job is required to retry an already failed job.
 - Fixed live visual-planning failures. The local worker now loads root `.env` as authoritative in development (production environment variables retain precedence), and logs safe effective provider settings. Full-script composition generation now calls the planner sequentially per scene, reuses continuity metadata, persists each finished scene, and starts a fresh round-robin Groq key chain per scene. Groq 429 retries honor `Retry-After` and cooldowns reported in the error body. Decorative elements unsupported by their selected template are removed before strict final validation; manual composition validation remains strict.
 - Fixed the visual planner's underspecified Gemini JSON contract after a job returned invalid nested fields (`background.style`, `asset.src`, `animation.type`, and camera aliases). The prompt now includes exact nested field shapes, enum choices, and a schema-valid composition example; strict Zod validation remains unchanged. For a configured provider chain, schema-invalid outputs advance to the next provider on a bounded correction call. Syntax/format checks passed; tests and live generation were not run.
 - Confirmed live root causes from persisted jobs and provider responses: the earlier worker selected Gemini-only and Gemini returned 503/timeouts; after starting the corrected worker, Groq reported the all-scenes request at 8,490–9,307 tokens against an 8,000 TPM limit, and sequential generation later reached per-key TPM cooldowns. Local `LLM_MAX_RETRIES=1` now waits for the provider cooldown once before failing over. A live six-scene script was completed and validated through the API; all six compositions are READY and the editor route returns HTTP 200.
@@ -48,11 +52,11 @@ Implement Phase 3A visual planning and composition schema on top of the existing
 
 ## Current implementation status
 
-Phases 1, 2, and 3A are implemented. Unit tests, lint, formatting, web build, Prisma client generation, schema validation, and the PostgreSQL/Redis-backed Phase 2/3A integration tests pass. All new LLM tests are mocked and do not use paid API calls. Live visual planning against Gemini has not been run. Environment versions observed: Node.js 22.22.1, npm 9.2.0 (below documented minimum 10.8), Docker Compose v5.6.1.
+Phases 1, 2, 3A, and the Phase 3A.1 composition refinement are implemented. Unit tests, lint, formatting, and web build pass. Schema 1.1 compositions are generated through deterministic template element builders; schema 1.0 remains compatible. No live visual provider call or database/Redis integration suite was run for Phase 3A.1. Environment versions observed: Node.js 22.22.1, npm 9.2.0 (below documented minimum 10.8), Docker Compose v5.6.1.
 
 ## Incomplete work
 
-- No Phase 3A implementation work remains. Media sourcing, image/video generation, animation components, rendering, voice, subtitles, and publishing remain out of scope until requested.
+- Phase 3A.1 refinement is complete. Media sourcing, image/video generation, animation components, rendering, voice, subtitles, and publishing remain out of scope until requested.
 
 ## Known bugs / limitations
 
@@ -85,6 +89,10 @@ Phases 1, 2, and 3A are implemented. Unit tests, lint, formatting, web build, Pr
 
 ## Checks executed and results
 
+- All-scenes latency/failover fix: `npm test` — passed (7 test files); `npm run lint` — passed; `npm run format:check` — passed; `git diff --check` — passed. No new live provider request was made.
+- Scene validation non-response follow-up: API liveness and readiness returned healthy; DB/Redis checks passed. `npm test`, lint, format, and diff checks passed. No live provider request was made.
+- Provider retry pacing: `npm test`, `npm run lint`, `npm run format:check`, and `git diff --check` passed. Tests assert 1s/2s/4s retries and no retry for exhausted daily quota. No live provider request was made.
+- Phase 3A.1: `npm test` — passed (7 test files; includes 15 visual planning/schema tests); `npm run lint` — passed; `npm run format:check` — passed; `npm run build` — passed with the existing Vite bundle-size advisory. No integration/database or live provider test was run.
 - Visual-plan resume regression: focused API/worker tests passed.
 - Script missing-field regression: focused script tests passed.
 - Latest combined verification: `npm test` — passed (7 test files); `npm run lint` — passed; `npm run format:check` — passed; `git diff --check` — passed. No live Gemini request was made.
@@ -103,10 +111,9 @@ Phases 1, 2, and 3A are implemented. Unit tests, lint, formatting, web build, Pr
 
 ## Exact next steps
 
-1. Review the completed six-scene visual plan in the editor page above. Failed historical jobs remain terminal; the latest scene regenerations completed successfully.
-2. Review provider latency/quality and tune prompts or registered template definitions if needed. Gemini fallback can still time out during upstream outages.
-3. Begin Phase 3B media sourcing only when requested; keep rendering, TTS, subtitles, and publishing out of 3A.
+1. Restart the worker and generate new schema 1.1 visual compositions to review template layouts and prompts against live provider output.
+2. Keep renderer implementations, media sourcing, TTS, subtitles, and publishing in their separately requested milestones.
 
 ## Last updated
 
-2026-11-02 (Asia/Kolkata date)
+2026-11-03 (Asia/Kolkata date)

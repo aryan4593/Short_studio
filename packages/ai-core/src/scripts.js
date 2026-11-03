@@ -25,6 +25,27 @@ function responseIssues(error) {
 function normalizeGeneratedOutput(raw, config) {
   if (!raw || typeof raw !== "object") return raw;
   const output = { ...raw };
+  // Some providers omit low-salience metadata fields even when they are in the
+  // JSON contract. Fill those fields deterministically before strict validation.
+  if (typeof output.callToAction !== "string") {
+    output.callToAction = config.includeCallToAction
+      ? config.callToActionPreference?.trim() || "Follow for more videos like this."
+      : "";
+  }
+  if (typeof output.description !== "string" || !output.description.trim()) {
+    const summary = typeof output.hook === "string" ? output.hook : output.title;
+    if (typeof summary === "string" && summary.trim()) output.description = summary.trim();
+  }
+  if (!Array.isArray(output.hashtags) || output.hashtags.length === 0) {
+    const topic = typeof output.title === "string" ? output.title : "Shorts";
+    const terms = topic
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/gu, "")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((term) => term.length > 1)
+      .slice(0, 5);
+    output.hashtags = [...new Set(["Shorts", ...terms].map((term) => `#${term}`))];
+  }
   if (Array.isArray(output.hashtags)) {
     output.hashtags = [
       ...new Set(

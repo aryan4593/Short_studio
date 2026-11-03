@@ -36,7 +36,12 @@ worker.on("failed", (job, error) => {
 
   const isFinalAttempt =
     error instanceof UnrecoverableError || job.attemptsMade >= (job.opts.attempts ?? 1);
-  const stage = job.name === "scripts.generate" ? "script-generation" : "infrastructure-check";
+  const stage =
+    job.name === "scripts.generate"
+      ? "script-generation"
+      : job.name === "visuals.plan"
+        ? "visual-planning"
+        : "infrastructure-check";
   void prisma.generationJob
     .updateMany({
       where: { id: job.id, status: { not: "FAILED" } },

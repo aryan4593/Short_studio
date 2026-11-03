@@ -152,6 +152,38 @@ test("approved script plans enqueue once and create scene-scoped queued records"
   assert.ok(database.records.every(({ status }) => status === "QUEUED"));
 });
 
+test("whole-script retry keeps READY scenes intact and queues only missing scenes", async () => {
+  const readyComposition = {
+    userId: "user-a",
+    generatedScriptId: script.id,
+    scriptSceneId: "scene-a",
+    generationJobId: "failed-job",
+    status: "READY",
+    composition: { sceneId: "scene-a" },
+  };
+  const database = makeDatabase({ compositions: [readyComposition] });
+  const queued = [];
+  const service = createVisualPlanningService({
+    database,
+    queue: { add: async (...args) => queued.push(args) },
+  });
+  await service.generateForScript("user-a", script.id, {
+    visualStyleId: "documentary",
+    idempotencyKey: "00000000-0000-4000-8000-000000000013",
+  });
+
+  assert.equal(
+    database.records.find(({ scriptSceneId }) => scriptSceneId === "scene-a").status,
+    "READY",
+  );
+  assert.equal(
+    database.records.find(({ scriptSceneId }) => scriptSceneId === "scene-b").status,
+    "QUEUED",
+  );
+  assert.equal(queued[0][2].attempts, 6);
+  assert.deepEqual(queued[0][2].backoff, { type: "exponential", delay: 15_000 });
+});
+
 test("scene regeneration is isolated to an owned scene and retains its visual style", async () => {
   const database = makeDatabase({
     compositions: [

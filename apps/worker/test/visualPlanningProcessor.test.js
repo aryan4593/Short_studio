@@ -39,7 +39,7 @@ function composition(sceneId, duration) {
   };
 }
 
-test("worker persists regenerated scene composition without overwriting sibling scenes", async () => {
+test("worker resumes a whole-script job at unfinished scenes without overwriting READY scenes", async () => {
   const continuity = defaultContinuity("documentary");
   const existing = [
     {
@@ -139,11 +139,10 @@ test("worker persists regenerated scene composition without overwriting sibling 
       userId: "user-a",
       projectId: "project-a",
       generatedScriptId: "script-a",
-      targetSceneId: "scene-b",
     },
     updateProgress: async (value) => progress.push(value),
   });
-  assert.deepEqual(result.sceneIds, ["scene-b"]);
+  assert.deepEqual(result.sceneIds, ["scene-a", "scene-b"]);
   assert.equal(persisted.length, 1);
   assert.equal(persisted[0].scriptSceneId, "scene-b");
   assert.equal(saved.length, 2);
@@ -202,7 +201,10 @@ test("worker keeps retryable failures active until BullMQ exhausts attempts", as
     database,
     providerFactory: () => ({
       async generateStructuredOutput() {
-        throw new Error("temporary timeout");
+        throw Object.assign(new Error("All configured providers returned HTTP 503."), {
+          code: "LLM_PROVIDER_CHAIN_FAILED",
+          status: 503,
+        });
       },
     }),
     log: { info() {} },
@@ -219,7 +221,7 @@ test("worker keeps retryable failures active until BullMQ exhausts attempts", as
       attemptsMade: 0,
       updateProgress: async () => {},
     }),
-    /temporary timeout/u,
+    /HTTP 503/u,
   );
   assert.equal(jobUpdates.at(-1).status, "ACTIVE");
   assert.equal(jobUpdates.at(-1).finishedAt, null);

@@ -11,6 +11,16 @@ export function createVisualPlanningProcessor({
   providerFactory = createConfiguredLLMProvider,
   log = logger,
 } = {}) {
+  function isRetryableProviderFailure(error) {
+    const status = error?.status;
+    return (
+      status === 429 ||
+      status >= 500 ||
+      error?.code === "LLM_TIMEOUT" ||
+      error?.code === "LLM_UNAVAILABLE"
+    );
+  }
+
   return async function processVisualPlan(job) {
     const payload = visualPlanningJobPayloadSchema.parse(job.data);
     const storedJob = await database.generationJob.findFirst({
@@ -50,14 +60,26 @@ export function createVisualPlanningProcessor({
     const existingByScene = new Map(
       existingRecords.map((record) => [record.scriptSceneId, record]),
     );
-    if (
-      targetScenes.every(
-        (scene) =>
-          existingByScene.get(scene.id)?.status === "READY" &&
-          existingByScene.get(scene.id)?.generationJobId === storedJob.id,
-      )
-    ) {
-      return { scriptId: script.id, sceneIds: targetScenes.map(({ id }) => id), reused: true };
+    const scenesToGenerate = targetScenes.filter(
+      (scene) => existingByScene.get(scene.id)?.status !== "READY",
+    );
+
+    if (!scenesToGenerate.length) {
+      const sceneIds = targetScenes.map(({ id }) => id);
+      await database.generationJob.update({
+        where: { id: storedJob.id },
+        data: {
+          status: "COMPLETED",
+          currentStage: "completed",
+          progress: 100,
+          result: { kind: "visual-planning", scriptId: script.id, sceneIds },
+          errorCode: null,
+          errorMessage: null,
+          finishedAt: new Date(),
+        },
+      });
+      await job.updateProgress(100);
+      return { scriptId: script.id, sceneIds, reused: true };
     }
 
     await database.generationJob.update({
@@ -77,7 +99,7 @@ export function createVisualPlanningProcessor({
       where: {
         userId: payload.userId,
         generatedScriptId: script.id,
-        scriptSceneId: { in: targetScenes.map(({ id }) => id) },
+        scriptSceneId: { in: scenesToGenerate.map(({ id }) => id) },
       },
       data: { status: "GENERATING", generationJobId: storedJob.id, generationError: null },
     });
@@ -87,7 +109,8 @@ export function createVisualPlanningProcessor({
       ? (existingByScene.get(payload.targetSceneId)?.composition ??
         existingRecords.find(({ status, composition }) => status === "READY" && composition)
           ?.composition)
-      : null;
+      : (existingRecords.find(({ status, composition }) => status === "READY" && composition)
+          ?.composition ?? null);
     const visualStyleId =
       storedJob.input?.visualStyleId ?? anchorComposition?.visualStyleId ?? "colorful-educational";
     let continuity = anchorComposition?.visualContinuity;
@@ -96,8 +119,8 @@ export function createVisualPlanningProcessor({
 
     try {
       await job.updateProgress(25);
-      for (let index = 0; index < targetScenes.length; index += 1) {
-        const scene = targetScenes[index];
+      for (let index = 0; index < scenesToGenerate.length; index += 1) {
+        const scene = scenesToGenerate[index];
         const sceneIndex = script.scenes.findIndex(({ id }) => id === scene.id);
         const previousScene = script.scenes[sceneIndex - 1];
         const nextScene = script.scenes[sceneIndex + 1];
@@ -167,9 +190,10 @@ export function createVisualPlanningProcessor({
             },
           }),
         );
-        await job.updateProgress(25 + Math.round(((index + 1) / targetScenes.length) * 50));
+        await job.updateProgress(25 + Math.round(((index + 1) / scenesToGenerate.length) * 50));
       }
 
+      const completedSceneIds = targetScenes.map(({ id }) => id);
       await database.$transaction(async (transaction) => {
         await transaction.generationJob.update({
           where: { id: storedJob.id },
@@ -180,7 +204,7 @@ export function createVisualPlanningProcessor({
             result: {
               kind: "visual-planning",
               scriptId: script.id,
-              sceneIds: generatedCompositions.map(({ sceneId }) => sceneId),
+              sceneIds: completedSceneIds,
             },
             errorCode: null,
             errorMessage: null,
@@ -200,13 +224,15 @@ export function createVisualPlanningProcessor({
       );
       return {
         scriptId: script.id,
-        sceneIds: generatedCompositions.map(({ sceneId }) => sceneId),
+        sceneIds: completedSceneIds,
       };
     } catch (error) {
+      const retryableProviderFailure = isRetryableProviderFailure(error);
+      const providerFailure = typeof error.code === "string" && error.code.startsWith("LLM_");
       const terminalFailure =
         error instanceof VisualPlanningError ||
         error instanceof UnrecoverableError ||
-        (typeof error.code === "string" && error.code.startsWith("LLM_")) ||
+        (providerFailure && !retryableProviderFailure) ||
         error.status === 400 ||
         error.status === 401 ||
         error.status === 403 ||
@@ -235,7 +261,7 @@ export function createVisualPlanningProcessor({
         });
       });
       if (error instanceof VisualPlanningError) throw new UnrecoverableError(error.message);
-      if (typeof error.code === "string" && error.code.startsWith("LLM_")) {
+      if (providerFailure && !retryableProviderFailure) {
         throw new UnrecoverableError(error.message);
       }
       throw error;

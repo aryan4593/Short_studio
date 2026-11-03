@@ -99,6 +99,55 @@ test("workflow normalizes model hashtags and scene timing before enforcing the o
   );
 });
 
+test("workflow fills omitted CTA, description, and hashtags before strict validation", async () => {
+  const valid = await generateScript({ provider: new MockLLMProvider(), request });
+  const incomplete = { ...valid.script };
+  delete incomplete.callToAction;
+  delete incomplete.description;
+  delete incomplete.hashtags;
+  const result = await generateScript({
+    provider: {
+      async generateStructuredOutput() {
+        return incomplete;
+      },
+    },
+    request,
+  });
+
+  assert.equal(result.script.callToAction, "Follow for more videos like this.");
+  assert.equal(result.script.description, valid.script.hook);
+  assert.ok(result.script.hashtags.length > 0);
+  assert.ok(result.script.hashtags.every((tag) => /^#[\p{L}\p{N}_]+$/u.test(tag)));
+});
+
+test("workflow leaves the CTA empty when disabled and uses the requested preference when enabled", async () => {
+  const valid = await generateScript({ provider: new MockLLMProvider(), request });
+  const withoutCta = { ...valid.script };
+  delete withoutCta.callToAction;
+  const noCtaResult = await generateScript({
+    provider: {
+      async generateStructuredOutput() {
+        return withoutCta;
+      },
+    },
+    request: { ...request, config: { ...request.config, includeCallToAction: false } },
+  });
+  assert.equal(noCtaResult.script.callToAction, "");
+
+  const preferredResult = await generateScript({
+    provider: {
+      async generateStructuredOutput() {
+        return withoutCta;
+      },
+    },
+    request: {
+      ...request,
+      config: { ...request.config, callToActionPreference: "Save this for later" },
+    },
+  });
+  assert.equal(preferredResult.script.callToAction, "Save this for later");
+});
+
 test("workflow allows one structured-output correction and no more", async () => {
   const valid = await generateScript({ provider: new MockLLMProvider(), request });
   let calls = 0;

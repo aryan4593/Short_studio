@@ -45,7 +45,11 @@ function validateStoredComposition(record) {
 
 async function enqueue(queue, job, payload) {
   const targetQueue = queue ?? (await import("./generationQueue.js")).generationQueue;
-  await targetQueue.add(VISUAL_PLAN_JOB, payload, { jobId: job.id });
+  await targetQueue.add(VISUAL_PLAN_JOB, payload, {
+    jobId: job.id,
+    attempts: 6,
+    backoff: { type: "exponential", delay: 15_000 },
+  });
 }
 
 function createVisualPlanningService({ database = prisma, queue } = {}) {
@@ -97,6 +101,16 @@ function createVisualPlanningService({ database = prisma, queue } = {}) {
     if (sceneTargets.length !== (targetSceneId ? 1 : script.scenes.length)) {
       throw new HttpError(404, "SCENE_NOT_FOUND", "Scene not found for this script.");
     }
+    const existingCompositions = await database.visualComposition.findMany({
+      where: {
+        userId,
+        generatedScriptId: script.id,
+        scriptSceneId: { in: sceneTargets.map(({ id }) => id) },
+      },
+    });
+    const existingByScene = new Map(
+      existingCompositions.map((composition) => [composition.scriptSceneId, composition]),
+    );
 
     let job;
     await database.$transaction(async (transaction) => {
@@ -113,24 +127,26 @@ function createVisualPlanningService({ database = prisma, queue } = {}) {
       });
       await Promise.all(
         sceneTargets.map((scene) =>
-          transaction.visualComposition.upsert({
-            where: { scriptSceneId: scene.id },
-            create: {
-              userId,
-              projectId: script.projectId,
-              generatedScriptId: script.id,
-              scriptSceneId: scene.id,
-              generationJobId: job.id,
-              schemaVersion: "1.0",
-              status: "QUEUED",
-              generationError: null,
-            },
-            update: {
-              generationJobId: job.id,
-              status: "QUEUED",
-              generationError: null,
-            },
-          }),
+          targetSceneId || existingByScene.get(scene.id)?.status !== "READY"
+            ? transaction.visualComposition.upsert({
+                where: { scriptSceneId: scene.id },
+                create: {
+                  userId,
+                  projectId: script.projectId,
+                  generatedScriptId: script.id,
+                  scriptSceneId: scene.id,
+                  generationJobId: job.id,
+                  schemaVersion: "1.0",
+                  status: "QUEUED",
+                  generationError: null,
+                },
+                update: {
+                  generationJobId: job.id,
+                  status: "QUEUED",
+                  generationError: null,
+                },
+              })
+            : Promise.resolve(),
         ),
       );
     });

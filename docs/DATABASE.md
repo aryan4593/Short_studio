@@ -11,8 +11,8 @@ The repository defines the PostgreSQL schema in `packages/database/prisma/schema
 - **ScriptScene:** ordered scene narration, duration, visual description, mood, and transition. Scene numbers are unique within a script.
 - **VisualComposition:** one composition row per script scene, associated to its user, project, script, and most recent generation job. Stores validated composition JSON, schema version, selected template, queue/generation/ready/failure status, and any generation error. A unique `scriptSceneId` keeps scene regeneration isolated to one scene.
 - **AgentExecution:** one durable stage/agent execution record per generation job, with JSON input/output, status, errors, and timestamps.
-- **GeneratedAsset:** project-owned media metadata, type, provider label, storage key, MIME type, size, metadata, and creation time. Media bytes are not stored in PostgreSQL.
-- **Video:** project-owned output storage key, dimensions, duration, frame rate, status, metadata, and timestamps.
+- **GeneratedAsset:** owner/project/script/scene/job-scoped media metadata (`assetKey`, `type`, `status`, `provider`, `storageKey`, `mimeType`, `sizeBytes`, `metadata`, `errorMessage`, timestamps). Media bytes are stored via the asset storage adapter, not in PostgreSQL.
+- **Video:** owner/project/script/job-scoped rendered output (`storageKey`, `mimeType`, `sizeBytes`, dimensions, duration, frame rate, status, error details, metadata, and timestamps).
 - **YouTubeAccount:** owner, channel identity, scopes, expiry, and token fields named `accessTokenCiphertext` / `refreshTokenCiphertext` to make the storage requirement explicit. Encryption/decryption and key rotation are not implemented; never write plaintext tokens to these fields.
 - **PublishingJob:** owner, video, connected account, title/description/tags, schedule, publishing status, external YouTube video ID, errors, and timestamps.
 

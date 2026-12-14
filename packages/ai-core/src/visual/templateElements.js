@@ -195,11 +195,14 @@ export function buildTemplateElements(
           templateRole: "timeline",
           type: "diagram",
           diagramType: "timeline",
-          nodes: config.events.map((event, index) => ({
-            id: `event-${index + 1}`,
-            label: event.label,
-            detail: [event.date, event.description].filter(Boolean).join(" · ") || undefined,
-          })),
+          nodes: config.events.map((event, index) => {
+            const detail = [event.date, event.description].filter(Boolean).join(" · ");
+            return {
+              id: `event-${index + 1}`,
+              label: event.label,
+              ...(detail ? { detail } : {}),
+            };
+          }),
           edges: config.events.slice(1).map((_, index) => ({
             from: `event-${index + 1}`,
             to: `event-${index + 2}`,
@@ -294,7 +297,7 @@ export function buildTemplateElements(
           nodes: config.steps.map((step, index) => ({
             id: `step-${index + 1}`,
             label: step.label,
-            detail: step.description,
+            ...(step.description ? { detail: step.description } : {}),
           })),
           edges: config.steps.slice(1).map((_, index) => ({
             from: `step-${index + 1}`,

@@ -8,7 +8,8 @@
     "./scripts": "./src/scripts.js",
     "./schemas": "./src/schemas.js",
     "./prompt-optimizer": "./src/promptOptimizer.js",
-    "./visual": "./src/visual/planner.js"
+    "./visual": "./src/visual/planner.js",
+    "./media": "./src/media/index.js"
   },
   "dependencies": {
     "zod": "^4.0.0"

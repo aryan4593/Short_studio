@@ -183,6 +183,38 @@ Validates the request body against the versioned composition schema and verifies
 
 Updates one existing composition after the same schema/scene checks. Unknown keys, unregistered templates/styles, unsupported element/animation types, missing template-owned elements, bounds/timing problems, and invalid template configuration are rejected. Schema 1.1 assets distinguish unresolved requests, external provider IDs, and stored asset IDs; legacy 1.0 asset IDs remain opaque. This edits structured data only; no animation code is executed and no media is fetched.
 
+## Media, voiceover & subtitle API (Phase 3B)
+
+All routes below are mounted under `/api/scripts/:scriptId/media`, require `requireUser`, and scope reads/writes to the authenticated script owner.
+
+### `POST /api/scripts/:scriptId/media/prepare`
+
+Requires `Idempotency-Key: <UUID>` and an `APPROVED` script. Body: `{ "generateImages": true, "generateAudio": true, "generateSubtitles": true, "voice": "...", "force": false, "targetSceneId": "..." }` (all fields optional; defaults to generating all three). Returns `202` with a `media-prepare` job summary (`200` if idempotently reused).
+
+### `GET /api/scripts/:scriptId/media`
+
+Returns `{ "assets": [...], "summary": { "total", "images", "audio", "subtitles" } }` for the owned script.
+
+### `GET /api/scripts/:scriptId/media/assets/:assetId/content`
+
+Streams the stored asset bytes (`image/*`, `audio/wav`, or `text/vtt`) for an owned asset, with `X-Content-Type-Options: nosniff`. For `SUBTITLE` assets, pass `?format=srt` to download the SubRip `.srt` track.
+
+## Video rendering API (Phase 4)
+
+All routes below are mounted under `/api/scripts/:scriptId/videos`, require `requireUser`, and scope operations to the authenticated script owner.
+
+### `POST /api/scripts/:scriptId/videos/render`
+
+Requires `Idempotency-Key: <UUID>` and an `APPROVED` script. Body: `{ "width": 1080, "height": 1920, "fps": 30, "burnSubtitles": true, "includeAudio": true, "preset": "veryfast", "crf": 23 }` (all optional). Creates a `Video` record and enqueues `video.render`, returning `202` (`200` if idempotently reused).
+
+### `GET /api/scripts/:scriptId/videos`
+
+Returns `{ "videos": [...] }` for the owned script ordered newest-first.
+
+### `GET /api/scripts/:scriptId/videos/:videoId/content`
+
+Streams the completed MP4 (`video/mp4`) with `Accept-Ranges: bytes` (`206 Partial Content` for byte-range requests) and `X-Content-Type-Options: nosniff`.
+
 ## Script generation behavior
 
 The worker invokes the explicitly configured provider or labeled test-only mock. An ordered provider fallback chain is used only when explicitly configured. Script and visual planning responses use the provider-independent LLM contract, structured JSON output where supported, and local Zod validation. Script generation allows one correction request; visual planning uses bounded correction attempts and advances through a configured provider chain when a response fails validation. Provider/network errors follow bounded retry policies. Generated scripts are not independently researched or fact-checked.

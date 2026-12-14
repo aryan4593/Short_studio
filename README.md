@@ -1,6 +1,6 @@
 # Agentic AI YouTube Shorts Studio
 
-A production-oriented foundation for a SaaS that will turn a prompt into a reviewed YouTube Short. **Phases 1, 2, and 3A are implemented:** a JavaScript monorepo, authenticated dashboard/API, PostgreSQL/Prisma persistence, Redis/BullMQ workers, asynchronous script generation, and provider-independent visual planning. LLM selection supports Gemini, GroqCloud, OpenRouter, optional Ollama, or an explicitly selected test-only mock. Visual planning creates validated structured compositions from a registered template set; it does not generate executable animation code or render media. Media sourcing, animation components, rendering, and publishing remain future phases.
+A production-oriented foundation for a SaaS that will turn a prompt into a reviewed YouTube Short. **Phases 1, 2, 3A, 3A.1, 3B, and 4 are implemented:** a JavaScript monorepo, authenticated dashboard/API, PostgreSQL/Prisma persistence, Redis/BullMQ workers, asynchronous script generation, provider-independent visual planning, media/TTS/subtitle preparation, and FFmpeg 1080×1920 video rendering. LLM selection supports Gemini, GroqCloud, OpenRouter, optional Ollama, or an explicitly selected test-only mock. Media sourcing supports Pexels stock photos or test-only mock SVG assets; voiceover synthesis supports Piper TTS or test-only mock WAV audio, paired with deterministic VTT/SRT subtitle generation and FFmpeg MP4 composition. YouTube publishing remains a future phase.
 
 ## Architecture
 
@@ -54,11 +54,12 @@ docs/                  architecture, API, database, development, decisions, logs
 - [x] Add Phase 3A visual composition schemas, extensible template/style registries, provider-independent planner, and Gemini structured-output support.
 - [x] Persist owner-scoped visual plans asynchronously and allow independent scene regeneration and composition validation/editing.
 - [x] Add the composition inspection UI, mocked planner/provider/worker/API tests, and Phase 3A documentation.
+- [x] Add Phase 3B media sourcing (`PexelsMediaProvider` / `MockMediaProvider`), `PiperTTSProvider` / `MockTTSProvider` WAV synthesis, deterministic VTT/SRT subtitles, local asset storage, owner-scoped `/api/scripts/:scriptId/media` routes, and UI media/audio preview controls.
+- [x] Add Phase 4 FFmpeg video rendering (`packages/video-engine`), vertical 1080×1920/30 FPS H.264/AAC output, ASS subtitle burning, `ffprobe` quality checks, owner-scoped `/api/scripts/:scriptId/videos` routes, and `<video>` preview/download UI.
 
 ### Future phases (not implemented)
 
-- [ ] **Phase 3B — Media generation:** add image, licensed-stock, video, Piper TTS, transcription, and subtitle adapters; verify each provider's production pricing and terms.
-- [ ] **Phase 4 — Video rendering:** add local storage abstraction and FFmpeg scene composition, vertical 1080×1920/30 FPS H.264/AAC output, synchronized subtitles, licensed background music, and deterministic quality checks.
+- [ ] **Phase 5 — YouTube publishing:** add Google OAuth with encrypted tokens, channel management, approval, resumable upload, scheduling, and upload status tracking using the official YouTube Data API.
 - [ ] **Phase 5 — YouTube publishing:** add Google OAuth with encrypted tokens, channel management, approval, resumable upload, scheduling, and upload status tracking using the official YouTube Data API.
 - [ ] **Phase 6 — Production hardening:** add automated unit/integration/e2e coverage, monitoring, security and load reviews, recovery drills, deployment, managed storage, and horizontal worker scaling.
 

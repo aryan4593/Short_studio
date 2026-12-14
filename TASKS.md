@@ -4,8 +4,9 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 
 ## Pending
 
+- [x] **P2 — Start PostgreSQL/Redis, apply Phase 3B/4 migrations, and verify full stack end-to-end.** Dependencies: PostgreSQL & Redis running locally. Applied all 5 Prisma migrations to PostgreSQL 18 (`shorts_dev`), started portable Redis 8.12.2 (`PONG`), and verified Phase 2/3A DB+Redis integration tests (`2/2`).
 - [ ] **P2 — Verify hosted Clerk auth and cross-account isolation.** Dependencies: Clerk development keys and a running local stack.
-- [ ] **P2 — Implement Phase 3B media providers/TTS.** Dependencies: Phase 3A visual plan complete; provider pricing and licensing review.
+- [ ] **P3 — Implement Phase 5 YouTube OAuth & publishing.** Dependencies: Google OAuth app credentials and encrypted token storage/rotation.
 - [ ] **P3 — Decide production deployment, storage, OAuth encryption/key rotation, observability, and retention policies.** Dependencies: deployment and product requirements.
 
 ## In progress
@@ -14,6 +15,8 @@ None.
 
 ## Completed
 
+- [x] **P1 — Implement Phase 4 FFmpeg 1080×1920 video rendering.** Dependencies: Phase 3A/3B compositions, TTS audio, and subtitles. Added `packages/video-engine` (FFmpeg scene filtergraph composer, ASS subtitle burning, `ffprobe` quality checks, SVG renderer), `20261212000400_phase4_video_rendering` migration, owner-scoped `/api/scripts/:scriptId/videos` API with Range streaming, `videoRenderProcessor`, web `VideoRenderPanel` preview/download UI, and a real FFmpeg render verification test.
+- [x] **P1 — Implement Phase 3B media sourcing, TTS voiceover, and subtitle generation.** Dependencies: Phase 3A visual compositions and `GeneratedAsset` schema. Added additive migration `20261212000300_phase3b_media_assets`, path-safe local storage (`packages/shared/src/storage.js`), `MockMediaProvider`/`PexelsMediaProvider`, `MockTTSProvider`/`PiperTTSProvider` + RIFF WAV parser, deterministic VTT/SRT subtitle aligner, composition asset resolver, owner-scoped `/api/scripts/:scriptId/media` endpoints, `mediaPrepareProcessor`, dashboard `MediaAssetsPanel`, and deterministic unit tests.
 - [x] **P1 — Add exponential backoff for transient provider errors.** Dependencies: User reports bursts of 500/rate-limit errors. Retry transient provider failures after 1s, 2s, and 4s by default; honor longer provider cooldowns/request pacing; do not retry permanent errors or exhausted daily quota. Add retry timing tests and update local/example config and docs.
 - [x] **P1 — Troubleshoot slow all-scenes generation.** Dependencies: Live visual-planning job showed only two of six scenes ready after six attempts. Reduce duplicated prompt context, keep correction requests on the provider that succeeded, stop retrying exhausted free daily quota, and persist/log per-scene progress. Unit tests, lint, format, and diff checks pass. Existing failed job retains completed scenes; no new live generation was started.
 - [x] **P1 — Fix scene regeneration validation failures that looked like no response.** Dependencies: Recent requests failed on rationale length and unexplained adjacent-template repetition while API/DB/Redis remained healthy. Bound long rationales, annotate repeats with a concise continuity explanation, clarify the prompt constraints, and add regression coverage. Full unit suite, lint, format, and diff checks pass.

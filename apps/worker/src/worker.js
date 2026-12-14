@@ -26,6 +26,8 @@ worker.on("ready", () =>
       requestMinIntervalMs: workerConfig.llmMinRequestIntervalMs,
       maxProviderRetries: workerConfig.llmMaxRetries,
       retryBaseDelayMs: workerConfig.llmRetryBaseDelayMs,
+      mediaProvider: workerConfig.mediaProvider,
+      ttsProvider: workerConfig.ttsProvider,
     },
     "Generation worker ready with provider configuration",
   ),
@@ -42,7 +44,11 @@ worker.on("failed", (job, error) => {
       ? "script-generation"
       : job.name === "visuals.plan"
         ? "visual-planning"
-        : "infrastructure-check";
+        : job.name === "media.prepare"
+          ? "media-prepare"
+          : job.name === "video.render"
+            ? "video-render"
+            : "infrastructure-check";
   void prisma.generationJob
     .updateMany({
       where: { id: job.id, status: { not: "FAILED" } },

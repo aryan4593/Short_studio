@@ -52,6 +52,13 @@ enum VisualCompositionStatus {
   FAILED
 }
 
+enum AssetStatus {
+  QUEUED
+  GENERATING
+  READY
+  FAILED
+}
+
 model User {
   id                 String              @id // Clerk user ID
   email              String?             @unique
@@ -63,6 +70,8 @@ model User {
   publishingJobs     PublishingJob[]
   generatedScripts   GeneratedScript[]
   visualCompositions VisualComposition[]
+  generatedAssets    GeneratedAsset[]
+  videos             Video[]
 
   @@index([createdAt])
 }
@@ -108,6 +117,8 @@ model GenerationJob {
   executions         AgentExecution[]
   generatedScript    GeneratedScript?
   visualCompositions VisualComposition[]
+  generatedAssets    GeneratedAsset[]
+  videos             Video[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, status, createdAt])
@@ -140,6 +151,8 @@ model GeneratedScript {
   generationJob      GenerationJob         @relation(fields: [generationJobId], references: [id], onDelete: Cascade)
   scenes             ScriptScene[]
   visualCompositions VisualComposition[]
+  generatedAssets    GeneratedAsset[]
+  videos             Video[]
 
   @@index([userId, createdAt])
   @@index([projectId, status, createdAt])
@@ -158,6 +171,7 @@ model ScriptScene {
   updatedAt         DateTime           @updatedAt
   generatedScript   GeneratedScript    @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
   visualComposition VisualComposition?
+  generatedAssets   GeneratedAsset[]
 
   @@unique([generatedScriptId, sceneNumber])
   @@index([generatedScriptId, sceneNumber])
@@ -209,36 +223,63 @@ model AgentExecution {
 }
 
 model GeneratedAsset {
-  id         String    @id @default(cuid())
-  projectId  String
-  type       AssetType
-  provider   String?
-  storageKey String
-  mimeType   String?
-  sizeBytes  BigInt?
-  metadata   Json?
-  createdAt  DateTime  @default(now())
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id                String           @id @default(cuid())
+  userId            String?
+  projectId         String
+  generatedScriptId String?
+  scriptSceneId     String?
+  generationJobId   String?
+  assetKey          String?
+  type              AssetType
+  status            AssetStatus      @default(READY)
+  provider          String?
+  storageKey        String
+  mimeType          String?
+  sizeBytes         BigInt?
+  metadata          Json?
+  errorMessage      String?          @db.Text
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @default(now()) @updatedAt
+  user              User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generatedScript   GeneratedScript? @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+  scriptScene       ScriptScene?     @relation(fields: [scriptSceneId], references: [id], onDelete: Cascade)
+  generationJob     GenerationJob?   @relation(fields: [generationJobId], references: [id], onDelete: SetNull)
 
+  @@unique([generatedScriptId, assetKey])
   @@index([projectId, type, createdAt])
+  @@index([userId, generatedScriptId, type])
+  @@index([scriptSceneId, type])
+  @@index([generationJobId])
 }
 
 model Video {
-  id             String          @id @default(cuid())
-  projectId      String
-  storageKey     String
-  durationMs     Int?
-  width          Int?
-  height         Int?
-  frameRate      Float?
-  status         JobStatus       @default(QUEUED)
-  metadata       Json?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  publishingJobs PublishingJob[]
+  id                String           @id @default(cuid())
+  userId            String?
+  projectId         String
+  generatedScriptId String?
+  generationJobId   String?
+  storageKey        String
+  mimeType          String?
+  sizeBytes         BigInt?
+  durationMs        Int?
+  width             Int?
+  height            Int?
+  frameRate         Float?
+  status            JobStatus        @default(QUEUED)
+  errorMessage      String?          @db.Text
+  metadata          Json?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  user              User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generatedScript   GeneratedScript? @relation(fields: [generatedScriptId], references: [id], onDelete: Cascade)
+  generationJob     GenerationJob?   @relation(fields: [generationJobId], references: [id], onDelete: SetNull)
+  publishingJobs    PublishingJob[]
 
   @@index([projectId, createdAt])
+  @@index([userId, generatedScriptId, createdAt])
+  @@index([generationJobId])
   @@index([status, updatedAt])
 }
 

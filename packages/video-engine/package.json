@@ -2,5 +2,13 @@
   "name": "@shorts/video-engine",
   "private": true,
   "version": "0.1.0",
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "dependencies": {
+    "@shorts/ai-providers": "*",
+    "@shorts/shared": "*",
+    "zod": "^4.0.0"
+  }
 }

@@ -10,6 +10,12 @@
     "./groq": "./src/groqProvider.js",
     "./openrouter": "./src/openRouterProvider.js",
     "./mock": "./src/mockLLMProvider.js",
-    "./contract": "./src/contract.js"
+    "./contract": "./src/contract.js",
+    "./media-contract": "./src/mediaContract.js",
+    "./mock-media": "./src/mockMediaProvider.js",
+    "./pexels": "./src/pexelsMediaProvider.js",
+    "./mock-tts": "./src/mockTTSProvider.js",
+    "./piper": "./src/piperTTSProvider.js",
+    "./wav": "./src/wav.js"
   }
 }

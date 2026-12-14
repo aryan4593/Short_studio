@@ -37,3 +37,14 @@ export async function apiRequest(path, { method = "GET", body, headers = {}, tok
   }
   return payload;
 }
+
+/** Fetches binary or text asset content with an optional Clerk bearer token. */
+export async function fetchAuthorizedAssetBlob(path, { token } = {}) {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new Error("Could not load media asset content.");
+  }
+  return response.blob();
+}

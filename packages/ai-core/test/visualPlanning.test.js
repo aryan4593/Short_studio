@@ -828,3 +828,46 @@ test("Gemini JSON schema conversion preserves composition union variants", async
   assert.match(serialized, /"sceneId"/u);
   assert.match(serialized, /"elements"/u);
 });
+
+test("schema 1.1 template-role validation survives JSONB round-trip when optional fields are omitted", () => {
+  const continuity = defaultContinuity("colorful-educational");
+  const templateConfig = {
+    steps: [{ label: "Read prompt" }, { label: "Identify inputs" }],
+  };
+  const built = buildTemplateElements(
+    "ProcessFlow",
+    templateConfig,
+    continuity.palette,
+    7,
+    visualTemplateRegistry.get("ProcessFlow").defaultAnimation,
+  );
+  const composition = {
+    sceneId: "scene-1",
+    schemaVersion: "1.1",
+    duration: 7,
+    aspectRatio: "9:16",
+    visualStyleId: "colorful-educational",
+    visualContinuity: continuity,
+    templateId: "ProcessFlow",
+    templateConfig,
+    background: { type: "gradient", startColor: "#FFF8E8", endColor: "#5568E8", angle: 45 },
+    elements: built,
+    animation: {
+      entry: { type: "fade", durationMs: 400, delayMs: 0, easing: "ease-out" },
+      exit: { type: "fade", durationMs: 300, delayMs: 0, easing: "ease-out" },
+    },
+    camera: {
+      movement: "static",
+      start: { x: 50, y: 50, scale: 1 },
+      end: { x: 50, y: 50, scale: 1 },
+      durationMs: 7_000,
+      delayMs: 0,
+      easing: "ease-in-out",
+    },
+    transition: { type: "cut", durationMs: 0 },
+    selectionRationale: "ProcessFlow outlines ordered steps clearly.",
+  };
+  const roundTripped = JSON.parse(JSON.stringify(composition));
+  const parsed = visualCompositionSchema.parse(roundTripped);
+  assert.equal(parsed.templateId, "ProcessFlow");
+});

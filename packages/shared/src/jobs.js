@@ -24,3 +24,49 @@ export const visualPlanningJobPayloadSchema = z
     targetSceneId: z.string().min(1).optional(),
   })
   .strict();
+
+export const mediaPrepareOptionsSchema = z
+  .object({
+    generateImages: z.boolean().default(true),
+    generateAudio: z.boolean().default(true),
+    generateSubtitles: z.boolean().default(true),
+    voice: z.string().trim().min(1).max(80).optional(),
+    force: z.boolean().default(false),
+  })
+  .strict();
+
+export const mediaPrepareJobPayloadSchema = z
+  .object({
+    generationJobId: z.string().min(1),
+    userId: z.string().min(1),
+    projectId: z.string().min(1),
+    generatedScriptId: z.string().min(1),
+    targetSceneId: z.string().min(1).optional(),
+    options: mediaPrepareOptionsSchema.default({}),
+  })
+  .strict();
+
+export const videoRenderOptionsSchema = z
+  .object({
+    width: z.number().int().min(360).max(2160).default(1080),
+    height: z.number().int().min(640).max(3840).default(1920),
+    fps: z.number().int().min(15).max(60).default(30),
+    burnSubtitles: z.boolean().default(true),
+    includeAudio: z.boolean().default(true),
+    preset: z
+      .enum(["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"])
+      .default("veryfast"),
+    crf: z.number().int().min(14).max(32).default(23),
+  })
+  .strict();
+
+export const videoRenderJobPayloadSchema = z
+  .object({
+    generationJobId: z.string().min(1),
+    userId: z.string().min(1),
+    projectId: z.string().min(1),
+    generatedScriptId: z.string().min(1),
+    videoId: z.string().min(1),
+    options: videoRenderOptionsSchema.default({}),
+  })
+  .strict();

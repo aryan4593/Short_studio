@@ -5,6 +5,8 @@ import { workerConfig } from "../config/env.js";
 import { createProcessorRegistry } from "./registry.js";
 import { scriptGenerationProcessor } from "./scriptGenerationProcessor.js";
 import { visualPlanningProcessor } from "./visualPlanningProcessor.js";
+import { mediaPrepareProcessor } from "./mediaPrepareProcessor.js";
+import { videoRenderProcessor } from "./videoRenderProcessor.js";
 
 const logger = pino({ name: "shorts-worker", level: workerConfig.logLevel });
 
@@ -71,4 +73,6 @@ export const generationProcessor = createProcessorRegistry({
   "generation.create": infrastructureCheck,
   "scripts.generate": scriptGenerationProcessor,
   "visuals.plan": visualPlanningProcessor,
+  "media.prepare": mediaPrepareProcessor,
+  "video.render": videoRenderProcessor,
 });

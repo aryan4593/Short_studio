@@ -1,8 +1,10 @@
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config({ path: fileURLToPath(new URL("../../../../.env", import.meta.url)) });
+const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
+dotenv.config({ path: path.join(repoRoot, ".env") });
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -16,6 +18,12 @@ const envSchema = z.object({
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   MAX_PROJECT_PROMPT_LENGTH: z.coerce.number().int().min(100).max(10_000).default(2_000),
   SCRIPT_WORDS_PER_MINUTE: z.coerce.number().int().min(60).max(240).default(145),
+  MEDIA_STORAGE_DIR: z
+    .string()
+    .trim()
+    .min(1)
+    .default("./storage/media")
+    .transform((dir) => (path.isAbsolute(dir) ? dir : path.resolve(repoRoot, dir))),
 });
 
 export const env = envSchema.parse(process.env);

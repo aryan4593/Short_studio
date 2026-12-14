@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { apiRequest } from "../services/api.js";
+import { apiRequest, fetchAuthorizedAssetBlob } from "../services/api.js";
 import { Button } from "../components/ui/button.jsx";
 
 const activeStatuses = new Set(["QUEUED", "ACTIVE"]);
@@ -271,6 +271,469 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
         })}
       </div>
     </section>
+  );
+}
+
+function useAuthorizedObjectUrl(path, getToken) {
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!path) return undefined;
+    let active = true;
+    let createdUrl = null;
+    setError(null);
+    (async () => {
+      try {
+        const token = getToken ? await getToken() : undefined;
+        const blob = await fetchAuthorizedAssetBlob(path, { token });
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setUrl(createdUrl);
+      } catch (err) {
+        if (active) setError(err?.message ?? "Could not load asset.");
+      }
+    })();
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [path, getToken]);
+
+  return { url, error };
+}
+
+function AuthorizedAudioPlayer({ path, getToken }) {
+  const { url, error } = useAuthorizedObjectUrl(path, getToken);
+  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
+  if (!url) return <p className="text-[11px] text-zinc-500">Loading audio preview…</p>;
+  return <audio controls src={url} className="mt-2 h-9 w-full" />;
+}
+
+function AuthorizedImagePreview({ path, alt, getToken }) {
+  const { url, error } = useAuthorizedObjectUrl(path, getToken);
+  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
+  if (!url)
+    return (
+      <div className="flex h-32 items-center justify-center rounded-lg bg-black/20 text-[11px] text-zinc-500">
+        Loading preview…
+      </div>
+    );
+  return (
+    <img
+      src={url}
+      alt={alt}
+      className="h-44 w-full rounded-lg border border-white/[0.06] object-cover"
+    />
+  );
+}
+
+function formatMsShort(ms) {
+  const seconds = (ms / 1_000).toFixed(2);
+  return `${seconds}s`;
+}
+
+function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
+  const queryClient = useQueryClient();
+  const [options, setOptions] = useState({
+    generateImages: true,
+    generateAudio: true,
+    generateSubtitles: true,
+  });
+  const [activeJobId, setActiveJobId] = useState(null);
+
+  const mediaQuery = useQuery({
+    queryKey: ["script-media", scriptId],
+    queryFn: async () => request(`/api/scripts/${scriptId}/media`),
+  });
+
+  const jobQuery = useQuery({
+    queryKey: ["generation-job", activeJobId],
+    queryFn: async () => (await request(`/api/generation-jobs/${activeJobId}`)).job,
+    enabled: Boolean(activeJobId),
+    refetchInterval: (query) => (activeStatuses.has(query.state.data?.status) ? 1_000 : false),
+  });
+
+  useEffect(() => {
+    if (jobQuery.data?.status === "COMPLETED") {
+      queryClient.invalidateQueries({ queryKey: ["script-media", scriptId] });
+      queryClient.invalidateQueries({ queryKey: ["visual-compositions", scriptId] });
+      setActiveJobId(null);
+    }
+  }, [jobQuery.data?.status, queryClient, scriptId]);
+
+  const prepareMutation = useMutation({
+    mutationFn: async () =>
+      request(`/api/scripts/${scriptId}/media/prepare`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: options,
+      }),
+    onSuccess: (result) => {
+      setActiveJobId(result.job.id);
+    },
+  });
+
+  async function downloadSubtitle(assetId, format) {
+    const token = getToken ? await getToken() : undefined;
+    const suffix = format === "srt" ? "?format=srt" : "";
+    const blob = await fetchAuthorizedAssetBlob(
+      `/api/scripts/${scriptId}/media/assets/${assetId}/content${suffix}`,
+      { token },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `subtitles.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  const assets = mediaQuery.data?.assets ?? [];
+  const imageAssets = assets.filter((item) => item.type === "IMAGE");
+  const audioAssets = assets.filter((item) => item.type === "AUDIO");
+  const subtitleAsset = assets.find((item) => item.type === "SUBTITLE");
+  const isBusy =
+    prepareMutation.isPending || activeStatuses.has(jobQuery.data?.status) || Boolean(activeJobId);
+  const sceneById = new Map(scenes.map((scene) => [scene.id, scene]));
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-100">Media, voiceover & subtitles</h2>
+          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+            Resolve planned image slots, synthesize scene voiceovers, and generate timed VTT/SRT
+            subtitles. Video rendering remains in Phase 4.
+          </p>
+        </div>
+        <Button
+          type="button"
+          className="h-9"
+          disabled={
+            isBusy ||
+            (!options.generateImages && !options.generateAudio && !options.generateSubtitles)
+          }
+          onClick={() => prepareMutation.mutate()}
+        >
+          {isBusy ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+          {isBusy ? "Preparing media…" : assets.length ? "Refresh media" : "Prepare media"}
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
+        {[
+          ["generateImages", "Scene images"],
+          ["generateAudio", "Voiceover audio (TTS)"],
+          ["generateSubtitles", "Subtitles (VTT / SRT)"],
+        ].map(([key, label]) => (
+          <label key={key} className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-violet-400"
+              checked={options[key]}
+              disabled={isBusy}
+              onChange={(event) =>
+                setOptions((current) => ({ ...current, [key]: event.target.checked }))
+              }
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+
+      <ErrorMessage>
+        {mediaQuery.error?.message ??
+          prepareMutation.error?.message ??
+          (jobQuery.data?.status === "FAILED" ? jobQuery.data.errorMessage : null)}
+      </ErrorMessage>
+
+      {audioAssets.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold text-zinc-200">
+            Voiceover tracks ({audioAssets.length})
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {audioAssets.map((asset) => {
+              const scene = sceneById.get(asset.scriptSceneId);
+              return (
+                <article
+                  key={asset.id}
+                  className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-violet-200">
+                      Scene {scene?.sceneNumber ?? asset.metadata?.sceneNumber ?? "?"}
+                    </span>
+                    <span className="text-[10px] text-zinc-500">
+                      {asset.provider} ·{" "}
+                      {asset.metadata?.durationMs ? formatMsShort(asset.metadata.durationMs) : "—"}
+                    </span>
+                  </div>
+                  {asset.metadata?.isMock && (
+                    <p className="mt-1 text-[10px] text-amber-200/80">
+                      Mock TTS test audio (configure Piper for neural voice).
+                    </p>
+                  )}
+                  <AuthorizedAudioPlayer
+                    path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
+                    getToken={getToken}
+                  />
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {subtitleAsset && (
+        <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-semibold text-zinc-200">
+                Subtitles ({subtitleAsset.metadata?.cueCount ?? 0} cues)
+              </h3>
+              <p className="mt-0.5 text-[10px] text-zinc-500">
+                Total duration{" "}
+                {subtitleAsset.metadata?.totalDurationMs
+                  ? formatMsShort(subtitleAsset.metadata.totalDurationMs)
+                  : "—"}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                onClick={() => downloadSubtitle(subtitleAsset.id, "vtt")}
+              >
+                Download .vtt
+              </Button>
+              <Button
+                type="button"
+                className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                onClick={() => downloadSubtitle(subtitleAsset.id, "srt")}
+              >
+                Download .srt
+              </Button>
+            </div>
+          </div>
+          <div className="max-h-48 space-y-1 overflow-auto rounded-lg border border-white/[0.05] bg-black/20 p-3 text-[11px]">
+            {(subtitleAsset.metadata?.cues ?? []).map((cue) => (
+              <div key={cue.index} className="flex gap-3">
+                <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                  {formatMsShort(cue.startMs)}–{formatMsShort(cue.endMs)}
+                </span>
+                <span className="text-zinc-200">{cue.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {imageAssets.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold text-zinc-200">
+            Resolved image assets ({imageAssets.length})
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {imageAssets.map((asset) => (
+              <article
+                key={asset.id}
+                className="space-y-2 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-3"
+              >
+                <AuthorizedImagePreview
+                  path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
+                  alt={asset.metadata?.description ?? "Scene asset"}
+                  getToken={getToken}
+                />
+                <div className="text-[11px] text-zinc-300">
+                  Scene {asset.metadata?.sceneNumber ?? "?"} · {asset.provider}
+                </div>
+                {asset.metadata?.attribution && (
+                  <p className="truncate text-[10px] text-zinc-500">{asset.metadata.attribution}</p>
+                )}
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function VideoRenderPanel({ request, getToken, scriptId }) {
+  const queryClient = useQueryClient();
+  const [options, setOptions] = useState({
+    burnSubtitles: true,
+    includeAudio: true,
+  });
+  const [activeJobId, setActiveJobId] = useState(null);
+
+  const videosQuery = useQuery({
+    queryKey: ["script-videos", scriptId],
+    queryFn: async () => request(`/api/scripts/${scriptId}/videos`),
+  });
+
+  const jobQuery = useQuery({
+    queryKey: ["generation-job", activeJobId],
+    queryFn: async () => (await request(`/api/generation-jobs/${activeJobId}`)).job,
+    enabled: Boolean(activeJobId),
+    refetchInterval: (query) => (activeStatuses.has(query.state.data?.status) ? 1_000 : false),
+  });
+
+  useEffect(() => {
+    if (jobQuery.data?.status === "COMPLETED") {
+      queryClient.invalidateQueries({ queryKey: ["script-videos", scriptId] });
+      setActiveJobId(null);
+    }
+  }, [jobQuery.data?.status, queryClient, scriptId]);
+
+  const renderMutation = useMutation({
+    mutationFn: async () =>
+      request(`/api/scripts/${scriptId}/videos/render`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: options,
+      }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["script-videos", scriptId] });
+      setActiveJobId(result.job.id);
+    },
+  });
+
+  async function downloadVideo(videoId) {
+    const token = getToken ? await getToken() : undefined;
+    const blob = await fetchAuthorizedAssetBlob(
+      `/api/scripts/${scriptId}/videos/${videoId}/content`,
+      { token },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `short-${videoId}.mp4`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  const videos = videosQuery.data?.videos ?? [];
+  const isBusy =
+    renderMutation.isPending || activeStatuses.has(jobQuery.data?.status) || Boolean(activeJobId);
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-100">Rendered video (1080×1920)</h2>
+          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+            Compose scenes, voiceover audio, and subtitles into a vertical 30 FPS H.264/AAC MP4 with
+            FFmpeg quality verification.
+          </p>
+        </div>
+        <Button
+          type="button"
+          className="h-9"
+          disabled={isBusy}
+          onClick={() => renderMutation.mutate()}
+        >
+          {isBusy ? (
+            <LoaderCircle size={14} className="animate-spin" />
+          ) : (
+            <Clapperboard size={14} />
+          )}
+          {isBusy ? "Rendering MP4…" : "Render video"}
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
+        {[
+          ["burnSubtitles", "Burn subtitles into video"],
+          ["includeAudio", "Include voiceover audio"],
+        ].map(([key, label]) => (
+          <label key={key} className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-violet-400"
+              checked={options[key]}
+              disabled={isBusy}
+              onChange={(event) =>
+                setOptions((current) => ({ ...current, [key]: event.target.checked }))
+              }
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+
+      <ErrorMessage>
+        {videosQuery.error?.message ??
+          renderMutation.error?.message ??
+          (jobQuery.data?.status === "FAILED" ? jobQuery.data.errorMessage : null)}
+      </ErrorMessage>
+
+      {videos.length > 0 && (
+        <div className="space-y-3">
+          {videos.map((video) => (
+            <article
+              key={video.id}
+              className="space-y-3 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-semibold text-violet-200">
+                    {video.width ?? 1080}×{video.height ?? 1920} · {video.frameRate ?? 30} fps
+                  </span>
+                  <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[9px] uppercase tracking-wide text-zinc-400">
+                    {video.status.toLowerCase()}
+                  </span>
+                  {video.durationMs && (
+                    <span className="text-[10px] text-zinc-500">
+                      {formatMsShort(video.durationMs)}
+                    </span>
+                  )}
+                </div>
+                {video.status === "COMPLETED" && (
+                  <Button
+                    type="button"
+                    className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                    onClick={() => downloadVideo(video.id)}
+                  >
+                    Download .mp4
+                  </Button>
+                )}
+              </div>
+              {video.errorMessage && (
+                <p role="alert" className="text-xs text-rose-300">
+                  {video.errorMessage}
+                </p>
+              )}
+              {video.status === "COMPLETED" && (
+                <AuthorizedVideoPlayer
+                  path={`/api/scripts/${scriptId}/videos/${video.id}/content`}
+                  getToken={getToken}
+                />
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AuthorizedVideoPlayer({ path, getToken }) {
+  const { url, error } = useAuthorizedObjectUrl(path, getToken);
+  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
+  if (!url) return <p className="text-[11px] text-zinc-500">Loading video preview…</p>;
+  return (
+    <video
+      controls
+      src={url}
+      className="mx-auto max-h-[520px] w-full max-w-[300px] rounded-xl border border-white/[0.08] bg-black"
+    />
   );
 }
 
@@ -927,6 +1390,15 @@ export function ScriptEditorPage({ getToken }) {
         {locked && (
           <VisualPlannerPanel request={request} scriptId={scriptId} scenes={query.data.scenes} />
         )}
+        {locked && (
+          <MediaAssetsPanel
+            request={request}
+            getToken={getToken}
+            scriptId={scriptId}
+            scenes={query.data.scenes}
+          />
+        )}
+        {locked && <VideoRenderPanel request={request} getToken={getToken} scriptId={scriptId} />}
 
         <ErrorMessage>
           {saveMutation.error?.message ??
@@ -971,7 +1443,7 @@ export function ScriptEditorPage({ getToken }) {
         </div>
         <p className="text-[10px] leading-relaxed text-zinc-700">
           Generated scripts are drafts. No external research is performed, so verify facts before
-          publishing. Image/video generation, audio, and publishing are not included in this phase.
+          publishing. YouTube publishing remains deferred to Phase 5.
         </p>
       </div>
     </PageFrame>

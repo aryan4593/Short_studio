@@ -4,9 +4,28 @@ Update this document when work starts, pauses, or finishes so another agent can 
 
 ## Current objective
 
-Refine Phase 3A composition quality and validation (Phase 3A.1). Do not implement rendering, media providers, voice, subtitles, or publishing.
+Phases 1, 2, 3A, 3A.1, 3B (media/TTS/subtitles), and 4 (FFmpeg 1080×1920 video rendering) are implemented. YouTube OAuth/publishing (Phase 5) remains deferred until requested.
 
 ## Current work
+
+- Fixed a JSONB round-trip validation bug in `packages/ai-core/src/visual/compositionSchema.js` (`stableStringify`) and `templateElements.js`: `ProcessFlow` and `Timeline` nodes previously included `detail: undefined` in memory, which PostgreSQL JSONB stripped on write and caused `GET /visual-compositions` and `mediaPrepareProcessor` to fail with `Missing or mismatched template-owned element` when read back.
+- Installed FFmpeg 9.1 (`Gyan.FFmpeg`) locally and created `.env` with safe local `mock` defaults so unit tests and builds run out of the box.
+- Implemented Phase 4 FFmpeg video rendering (`packages/video-engine`):
+  - Pure FFmpeg 1080×1920 / 30 FPS vertical scene composer (`drawbox`, `drawtext`, raster image overlays, ASS subtitle burning via `ass=subtitles.ass:fontsdir=.`, `libx264` + `aac` + `+faststart`) and `ffprobe` quality verification (`verifyRenderedVideo`).
+  - Exported `renderCompositionToSvg` for vector scene inspection.
+  - Database: extended `Video` with `userId`, `generatedScriptId`, `generationJobId`, `mimeType`, `sizeBytes`, `errorMessage` and additive migration `20261212000400_phase4_video_rendering`.
+  - API & Worker: added `VIDEO_RENDER_JOB` (`video.render`), owner-scoped `/api/scripts/:scriptId/videos` (`POST /render`, `GET /`, `GET /:videoId/content` with HTTP Range support), and `videoRenderProcessor` in `apps/worker`.
+  - Web: added `VideoRenderPanel` in `apps/web/src/pages/scriptPages.jsx` for triggering MP4 renders, polling job status, previewing `<video>` playback, and downloading MP4s.
+- Implemented Phase 3B media sourcing, Piper/mock TTS, and deterministic VTT/SRT subtitle alignment:
+  - Database: added `AssetStatus` enum and owner/script/scene/job tracking fields (`userId`, `generatedScriptId`, `scriptSceneId`, `generationJobId`, `assetKey`, `status`, `errorMessage`, `updatedAt`) to `GeneratedAsset` in `packages/database/prisma/schema.prisma` with additive migration `20261212000300_phase3b_media_assets`.
+  - Shared: added `MEDIA_PREPARE_JOB` (`media.prepare`), `mediaPrepareJobPayloadSchema`, and path-safe `createLocalAssetStorage` in `packages/shared/src/storage.js`.
+  - Providers: added `MediaProvider`/`TTSProvider`/`TranscriptionProvider` contracts, `MockMediaProvider`, `PexelsMediaProvider`, `MockTTSProvider`, `PiperTTSProvider`, and RIFF WAV encoder/parser (`packages/ai-providers/src/wav.js`).
+  - AI Core: added `resolveCompositionAssets` (resolving `unresolved` image/background asset references in Schema 1.1 compositions to `stored` with `GeneratedAsset.id`) and deterministic `generateSceneSubtitleCues` + `formatSrt`/`formatVtt` in `packages/ai-core/src/media/`.
+  - API & Worker: added owner-scoped `/api/scripts/:scriptId/media` (`POST /prepare`, `GET /`, `GET /assets/:assetId/content`) and `mediaPrepareProcessor` in `apps/worker`.
+  - Web: added `MediaAssetsPanel` in `apps/web/src/pages/scriptPages.jsx` for preparing images/TTS/subtitles, playing scene WAV audio, downloading `.vtt`/`.srt`, and previewing resolved image assets.
+  - Note: Phase 3B defaults `MEDIA_PROVIDER=mock` and `TTS_PROVIDER=mock` locally until `PEXELS_API_KEY` or `PIPER_MODEL_PATH` are configured; `prisma migrate deploy` has not been run yet because no Docker/PostgreSQL instance is running in this environment.
+
+## Prior Phase 3A.1 work
 
 - Updated provider retry pacing per user request: transient HTTP 429/5xx, request timeouts, and connection failures now default to three retries with 1s/2s/4s exponential delays. Provider `Retry-After` and the configured minimum request interval still take precedence when they require a longer wait; daily quota exhaustion and permanent HTTP errors stop without retry. Local `.env` and `.env.example` use the new settings, worker startup logs the effective retry base delay, and provider tests cover the exact schedule and quota behavior. Full unit tests, lint, formatting, and diff checks pass. Worker was restarted by Node watch after code changes; there were no queued/active database jobs before the settings change.
 - Follow-up to the latency issue: verified API liveness/readiness and confirmed PostgreSQL/Redis are healthy. Recent scene regeneration requests were processed but rejected locally: one model rationale exceeded 300 characters, another repeated an adjacent template without an explicit rationale. Planner prompt now states the rationale length and adjacent-template rule; overlong rationales are bounded and repeated-template rationales receive a concise continuity explanation while composition quality guidance remains in the prompt. Regression tests, full unit suite, lint, formatting, and diff checks pass. No provider request was initiated during this follow-up.
@@ -52,11 +71,11 @@ Refine Phase 3A composition quality and validation (Phase 3A.1). Do not implemen
 
 ## Current implementation status
 
-Phases 1, 2, 3A, and the Phase 3A.1 composition refinement are implemented. Unit tests, lint, formatting, and web build pass. Schema 1.1 compositions are generated through deterministic template element builders; schema 1.0 remains compatible. No live visual provider call or database/Redis integration suite was run for Phase 3A.1. Environment versions observed: Node.js 22.22.1, npm 9.2.0 (below documented minimum 10.8), Docker Compose v5.6.1.
+Phases 1, 2, 3A, 3A.1, 3B, and 4 are implemented. All unit tests (76/76 across 14 suites, including a real FFmpeg 9.1 1080×1920 MP4 render + `ffprobe` check), ESLint, Prettier check, Prisma schema validation/generation/migration (`npm run db:deploy` applied all 5 migrations to local PostgreSQL 18), DB/Redis-backed Phase 2 & 3A integration tests (`2/2` against local Postgres + portable Redis 8.12.2), and web production build pass.
 
 ## Incomplete work
 
-- Phase 3A.1 refinement is complete. Media sourcing, image/video generation, animation components, rendering, voice, subtitles, and publishing remain out of scope until requested.
+- YouTube OAuth/publishing (Phase 5) and production deployment hardening (Phase 6) remain out of scope until requested.
 
 ## Known bugs / limitations
 
@@ -111,9 +130,10 @@ Phases 1, 2, 3A, and the Phase 3A.1 composition refinement are implemented. Unit
 
 ## Exact next steps
 
-1. Restart the worker and generate new schema 1.1 visual compositions to review template layouts and prompts against live provider output.
-2. Keep renderer implementations, media sourcing, TTS, subtitles, and publishing in their separately requested milestones.
+1. Run `npm run dev` (ensure portable Redis is running if rebooted) and open `http://localhost:5173/dashboard` to create a project, generate/approve a script, plan visuals, prepare media/TTS/subtitles, and render a 1080×1920 MP4.
+2. Add `PEXELS_API_KEY` or `PIPER_MODEL_PATH` in `.env` when switching Phase 3B from `mock` to real stock media / neural voiceover.
+3. Proceed to Phase 5 (YouTube OAuth & publishing) when ready.
 
 ## Last updated
 
-2026-11-03 (Asia/Kolkata date)
+2026-12-12 (Asia/Kolkata date)

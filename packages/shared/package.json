@@ -6,7 +6,8 @@
   "exports": {
     "./queues": "./src/queues.js",
     "./jobs": "./src/jobs.js",
-    "./scripts": "./src/scripts.js"
+    "./scripts": "./src/scripts.js",
+    "./storage": "./src/storage.js"
   },
   "dependencies": {
     "zod": "^4.0.0"

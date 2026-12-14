@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { buildTemplateElements, defaultContinuity, visualTemplateRegistry } from "@shorts/ai-core";
+import { MockTTSProvider } from "@shorts/ai-providers";
+import { createLocalAssetStorage } from "@shorts/shared/storage";
+import {
+  formatAssSubtitles,
+  renderCompositionToSvg,
+  renderShortVideo,
+  verifyRenderedVideo,
+} from "../src/index.js";
+
+async function findInstalledBinaries() {
+  const candidates = [
+    [
+      "C:\\Users\\ASUS\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe",
+      "C:\\Users\\ASUS\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build\\bin\\ffprobe.exe",
+    ],
+    ["ffmpeg", "ffprobe"],
+  ];
+  for (const [ffmpegBin, ffprobeBin] of candidates) {
+    const ok = await new Promise((resolve) => {
+      execFile(ffmpegBin, ["-version"], { timeout: 3_000 }, (err) => resolve(!err));
+    });
+    if (ok) return { ffmpegBin, ffprobeBin };
+  }
+  return null;
+}
+
+test("formatAssSubtitles produces 9:16 ASS script with timed Dialogue events", () => {
+  const ass = formatAssSubtitles([
+    { startMs: 0, endMs: 1_500, text: "Black holes bend time." },
+    { startMs: 1_500, endMs: 3_200, text: "Light cannot escape." },
+  ]);
+  assert.match(ass, /PlayResX: 1080/u);
+  assert.match(ass, /PlayResY: 1920/u);
+  assert.match(
+    ass,
+    /Dialogue: 0,0:00:00\.00,0:00:01\.50,ShortsCaption,,0,0,0,,\{\\an2\\fscx114\\fscy114\\t\(0,95,\\fscx100\\fscy100\)\}BLACK HOLES BEND/u,
+  );
+});
+
+test("renderCompositionToSvg renders 1080x1920 SVG from visual composition", () => {
+  const continuity = defaultContinuity("cinematic");
+  const svg = renderCompositionToSvg({
+    composition: {
+      visualContinuity: continuity,
+      background: { type: "gradient", startColor: "#17151B", endColor: "#2b2147", angle: 135 },
+      elements: buildTemplateElements(
+        "TitleReveal",
+        { title: "Solar Storms" },
+        continuity.palette,
+        4,
+        visualTemplateRegistry.get("TitleReveal").defaultAnimation,
+      ),
+    },
+  });
+  assert.match(svg, /^<svg[^>]+width="1080" height="1920"/u);
+  assert.match(svg, /Solar Storms/u);
+});
+
+test("verifyRenderedVideo flags mismatched dimensions, wrong codec, and missing audio", () => {
+  const passing = verifyRenderedVideo(
+    {
+      durationMs: 4_000,
+      width: 1080,
+      height: 1920,
+      frameRate: 30,
+      hasVideo: true,
+      hasAudio: true,
+      videoCodec: "h264",
+      audioCodec: "aac",
+      fileSizeBytes: 50_000,
+    },
+    { expectedDurationMs: 4_000 },
+  );
+  assert.equal(passing.ok, true);
+
+  const failing = verifyRenderedVideo(
+    {
+      durationMs: 4_000,
+      width: 720,
+      height: 1280,
+      frameRate: 30,
+      hasVideo: true,
+      hasAudio: false,
+      videoCodec: "vp9",
+      audioCodec: null,
+      fileSizeBytes: 50_000,
+    },
+    { expectedDurationMs: 4_000 },
+  );
+  assert.equal(failing.ok, false);
+  assert.equal(failing.issues.length, 3);
+});
+
+test("renderShortVideo renders and verifies a real 1080x1920 H.264/AAC MP4 with FFmpeg", async (t) => {
+  const bins = await findInstalledBinaries();
+  if (!bins) {
+    t.skip("FFmpeg binary is not available in this environment.");
+    return;
+  }
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-video-engine-"));
+  try {
+    const storage = createLocalAssetStorage({ rootDir: tempRoot });
+    const tts = new MockTTSProvider();
+    const continuity = defaultContinuity("modern-dark-technology");
+    const wav1 = await tts.synthesize({ text: "Black holes warp space.", targetDurationSec: 1.5 });
+    const wav2 = await tts.synthesize({ text: "Time slows down nearby.", targetDurationSec: 1.5 });
+
+    const storedWav1 = await storage.putObject({ key: "p1/s1/audio/1.wav", body: wav1.audioBytes });
+    const storedWav2 = await storage.putObject({ key: "p1/s1/audio/2.wav", body: wav2.audioBytes });
+
+    const result = await renderShortVideo({
+      script: {
+        id: "s1",
+        projectId: "p1",
+        scenes: [
+          { id: "sc1", sceneNumber: 1, duration: 2, narration: "Black holes warp space." },
+          { id: "sc2", sceneNumber: 2, duration: 2, narration: "Time slows down nearby." },
+        ],
+      },
+      compositions: [
+        {
+          scriptSceneId: "sc1",
+          status: "READY",
+          composition: {
+            sceneId: "sc1",
+            visualContinuity: continuity,
+            background: {
+              type: "gradient",
+              startColor: "#101522",
+              endColor: "#1B2440",
+              angle: 135,
+            },
+            elements: buildTemplateElements(
+              "TitleReveal",
+              { title: "Black Holes" },
+              continuity.palette,
+              2,
+              visualTemplateRegistry.get("TitleReveal").defaultAnimation,
+            ),
+          },
+        },
+        {
+          scriptSceneId: "sc2",
+          status: "READY",
+          composition: {
+            sceneId: "sc2",
+            visualContinuity: continuity,
+            background: { type: "solid", color: "#101522" },
+            elements: buildTemplateElements(
+              "NumberCounter",
+              { value: 100, label: "Gravity Pull", unit: "x" },
+              continuity.palette,
+              2,
+              visualTemplateRegistry.get("NumberCounter").defaultAnimation,
+            ),
+          },
+        },
+      ],
+      assets: [
+        {
+          id: "aud-1",
+          type: "AUDIO",
+          status: "READY",
+          scriptSceneId: "sc1",
+          storageKey: storedWav1.storageKey,
+          metadata: { durationMs: wav1.durationMs },
+        },
+        {
+          id: "aud-2",
+          type: "AUDIO",
+          status: "READY",
+          scriptSceneId: "sc2",
+          storageKey: storedWav2.storageKey,
+          metadata: { durationMs: wav2.durationMs },
+        },
+        {
+          id: "sub-1",
+          type: "SUBTITLE",
+          status: "READY",
+          storageKey: "p1/s1/sub.vtt",
+          metadata: {
+            cues: [
+              { startMs: 0, endMs: 1_500, text: "Black holes warp space." },
+              { startMs: 1_500, endMs: 3_000, text: "Time slows down nearby." },
+            ],
+          },
+        },
+      ],
+      storage,
+      videoId: "vid-1",
+      ffmpegBin: bins.ffmpegBin,
+      ffprobeBin: bins.ffprobeBin,
+      options: { preset: "ultrafast" },
+    });
+
+    assert.equal(result.quality.ok, true);
+    assert.equal(result.probe.width, 1080);
+    assert.equal(result.probe.height, 1920);
+    assert.equal(result.probe.videoCodec, "h264");
+    assert.equal(result.probe.audioCodec, "aac");
+    assert.equal(await storage.exists(result.storageKey), true);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

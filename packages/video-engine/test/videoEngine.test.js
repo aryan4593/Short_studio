@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildTemplateElements, defaultContinuity, visualTemplateRegistry } from "@shorts/ai-core";
@@ -199,6 +199,97 @@ test("renderShortVideo renders and verifies a real 1080x1920 H.264/AAC MP4 with 
       ffmpegBin: bins.ffmpegBin,
       ffprobeBin: bins.ffprobeBin,
       options: { preset: "ultrafast" },
+    });
+
+    assert.equal(result.quality.ok, true);
+    assert.equal(result.probe.width, 1080);
+    assert.equal(result.probe.height, 1920);
+    assert.equal(result.probe.videoCodec, "h264");
+    assert.equal(result.probe.audioCodec, "aac");
+    assert.equal(await storage.exists(result.storageKey), true);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("renderShortVideo renders cinematic VIDEO_CLIP scenes without requiring templates", async (t) => {
+  const bins = await findInstalledBinaries();
+  if (!bins) {
+    t.skip("FFmpeg binary is not available in this environment.");
+    return;
+  }
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-video-cinematic-"));
+  try {
+    const sampleClipPath = path.join(tempRoot, "sample-clip.mp4");
+    await new Promise((resolve, reject) => {
+      execFile(
+        bins.ffmpegBin,
+        [
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "testsrc2=size=720x1280:rate=30:duration=1.5",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-pix_fmt",
+          "yuv420p",
+          sampleClipPath,
+        ],
+        { timeout: 15_000, windowsHide: true },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+
+    const storage = createLocalAssetStorage({ rootDir: tempRoot });
+    const tts = new MockTTSProvider();
+    const wav1 = await tts.synthesize({ text: "Goa waves at sunrise.", targetDurationSec: 2 });
+    const storedWav1 = await storage.putObject({ key: "p1/s2/audio/1.wav", body: wav1.audioBytes });
+    const clipBytes = await readFile(sampleClipPath);
+    const storedClip = await storage.putObject({ key: "p1/s2/clips/1.mp4", body: clipBytes });
+
+    const result = await renderShortVideo({
+      script: {
+        id: "s2",
+        projectId: "p1",
+        scenes: [{ id: "sc1", sceneNumber: 1, duration: 2, narration: "Goa waves at sunrise." }],
+      },
+      compositions: [],
+      assets: [
+        {
+          id: "clip-1",
+          type: "VIDEO_CLIP",
+          status: "READY",
+          scriptSceneId: "sc1",
+          mimeType: "video/mp4",
+          storageKey: storedClip.storageKey,
+        },
+        {
+          id: "aud-1",
+          type: "AUDIO",
+          status: "READY",
+          scriptSceneId: "sc1",
+          storageKey: storedWav1.storageKey,
+          metadata: { durationMs: wav1.durationMs },
+        },
+        {
+          id: "sub-1",
+          type: "SUBTITLE",
+          status: "READY",
+          storageKey: "p1/s2/sub.vtt",
+          metadata: {
+            cues: [{ startMs: 0, endMs: 2_000, text: "Goa waves at sunrise." }],
+          },
+        },
+      ],
+      storage,
+      videoId: "vid-cinematic-1",
+      ffmpegBin: bins.ffmpegBin,
+      ffprobeBin: bins.ffprobeBin,
+      options: { renderMode: "cinematic", preset: "ultrafast" },
     });
 
     assert.equal(result.quality.ok, true);

@@ -25,6 +25,7 @@ export class TTSProviderError extends Error {
  *   generationRequest?: string,
  *   aspectRatio?: string,
  *   style?: string,
+ *   excludeIds?: string[],
  * }) => Promise<{
  *   provider: string,
  *   providerAssetId: string,
@@ -37,6 +38,26 @@ export class TTSProviderError extends Error {
  *   isMock?: boolean,
  *   metadata?: Record<string, unknown>,
  * }>} resolveImage
+ * @property {(input: {
+ *   description: string,
+ *   generationRequest?: string,
+ *   aspectRatio?: string,
+ *   style?: string,
+ *   minDurationSec?: number,
+ *   excludeIds?: string[],
+ * }) => Promise<{
+ *   provider: string,
+ *   providerAssetId: string,
+ *   mimeType: string,
+ *   bytes: Buffer,
+ *   width?: number,
+ *   height?: number,
+ *   durationSec?: number,
+ *   license?: string,
+ *   attribution?: string,
+ *   isMock?: boolean,
+ *   metadata?: Record<string, unknown>,
+ * }>} [resolveVideo]
  * @property {() => Promise<{ ok: boolean, provider: string }>} healthCheck
  */
 

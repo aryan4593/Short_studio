@@ -8,6 +8,16 @@ Phases 1, 2, 3A, 3A.1, 3B (media/TTS/subtitles), and 4 (FFmpeg 1080×1920 video 
 
 ## Current work
 
+- Added **AI custom code-driven Canvas animations** (`visualMode: "ai-animation"`):
+  - `packages/ai-core/src/visual/animationPlanner.js`: synthesizes bespoke per-scene HTML5 Canvas 2D JavaScript animations (`planSceneCanvasAnimation`, `validateCanvasRenderBody`, `buildFallbackCanvasBody`) so topics like Graph BFS, algorithms, and science draw actual animated diagrams/queues/nodes synchronized to time `t`, with visual continuity across scenes and 1 bounded syntax/runtime repair retry.
+  - `packages/video-engine/src/canvasRenderer.js`: renders deterministic 1080×1920 30 FPS Canvas animations via isolated headless Chrome/Edge (`default-src 'none'` CSP) piped directly into FFmpeg MP4 (`renderCanvasAnimationToMp4`).
+  - `apps/worker/src/processors/mediaPrepareProcessor.js`: synthesizes TTS audio first in `ai-animation` mode so animations match exact spoken durations, renders custom `VIDEO_CLIP` MP4s (`provider: "ai-canvas"`), and repairs runtime errors automatically.
+  - `apps/web/src/pages/scriptPages.jsx`: defaults `MediaAssetsPanel` to `AI custom animations (code-driven, explains any topic)`.
+- Added script-driven (non-templated) media sourcing and cinematic MP4 rendering across `ai-providers`, `shared`, `worker`, `video-engine`, `api`, and `web`:
+  - `PexelsMediaProvider` now implements `resolveVideo` (`/videos/search` portrait HD MP4 selection), `buildPexelsSearchQueries` (camera-jargon stripping and progressive fallback queries), and `excludeIds` deduplication across scenes; `PixabayMediaProvider` (`MEDIA_PROVIDER=pixabay` + `PIXABAY_API_KEY`) and keyless `OpenverseMediaProvider` (`MEDIA_PROVIDER=openverse`, no API key required) also support script-driven media preparation.
+  - `mediaPrepareProcessor` now supports `visualMode: "auto" | "script-driven" | "template"` and `mediaPreference: "video-or-image" | "image-only"` without requiring Phase 3A `VisualComposition`s, saving `VIDEO_CLIP` assets when stock videos resolve (with `IMAGE` fallback).
+  - `packages/video-engine/src/composer.js` now supports `renderMode: "auto" | "cinematic" | "template"`, full-bleed `VIDEO_CLIP` inputs (`-stream_loop -1`, `-map 0:v:0 -map 1:a:0`), 4-direction Ken Burns motion for scene `IMAGE`s, subtle subtitle-only bottom scrims in cinematic mode, and normalized `dynaudnorm` + `alimiter` voiceover audio.
+  - `apps/web/src/pages/scriptPages.jsx` defaults `MediaAssetsPanel` to `script-driven` (`video-or-image`) and `VideoRenderPanel` to `cinematic` mode, previews `VIDEO_CLIP` assets inline, warns when `mock-media` placeholders are used, and makes Phase 3A `VisualPlannerPanel` optional/collapsible.
 - Fixed a JSONB round-trip validation bug in `packages/ai-core/src/visual/compositionSchema.js` (`stableStringify`) and `templateElements.js`: `ProcessFlow` and `Timeline` nodes previously included `detail: undefined` in memory, which PostgreSQL JSONB stripped on write and caused `GET /visual-compositions` and `mediaPrepareProcessor` to fail with `Missing or mismatched template-owned element` when read back.
 - Installed FFmpeg 9.1 (`Gyan.FFmpeg`) locally and created `.env` with safe local `mock` defaults so unit tests and builds run out of the box.
 - Implemented Phase 4 FFmpeg video rendering (`packages/video-engine`):

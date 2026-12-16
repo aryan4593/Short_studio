@@ -35,8 +35,9 @@ export const workerConfig = z
     llmMinRequestIntervalMs: z.coerce.number().int().min(0).max(60_000).default(2_000),
     llmTimeoutMs: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
     scriptWordsPerMinute: z.coerce.number().int().min(60).max(240).default(145),
-    mediaProvider: z.enum(["mock", "pexels"]).default("mock"),
+    mediaProvider: z.enum(["mock", "pexels", "pixabay", "openverse"]).default("mock"),
     pexelsApiKey: z.string().trim().min(1).optional(),
+    pixabayApiKey: z.string().trim().min(1).optional(),
     ttsProvider: z.enum(["mock", "piper"]).default("mock"),
     piperBinPath: z.string().trim().min(1).default("piper"),
     piperModelPath: z.string().trim().min(1).optional(),
@@ -48,6 +49,7 @@ export const workerConfig = z
       .transform((dir) => (path.isAbsolute(dir) ? dir : path.resolve(repoRoot, dir))),
     ffmpegBinPath: z.string().trim().min(1).default("ffmpeg"),
     ffprobeBinPath: z.string().trim().min(1).default("ffprobe"),
+    chromeBinPath: z.string().trim().min(1).optional(),
   })
   .superRefine((config, ctx) => {
     const required = {
@@ -114,6 +116,13 @@ export const workerConfig = z
         message: "PEXELS_API_KEY is required when MEDIA_PROVIDER=pexels.",
       });
     }
+    if (config.mediaProvider === "pixabay" && !config.pixabayApiKey) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pixabayApiKey"],
+        message: "PIXABAY_API_KEY is required when MEDIA_PROVIDER=pixabay.",
+      });
+    }
     if (config.ttsProvider === "piper" && !config.piperModelPath) {
       ctx.addIssue({
         code: "custom",
@@ -146,10 +155,12 @@ export const workerConfig = z
     scriptWordsPerMinute: process.env.SCRIPT_WORDS_PER_MINUTE,
     mediaProvider: process.env.MEDIA_PROVIDER,
     pexelsApiKey: process.env.PEXELS_API_KEY || undefined,
+    pixabayApiKey: process.env.PIXABAY_API_KEY || undefined,
     ttsProvider: process.env.TTS_PROVIDER,
     piperBinPath: process.env.PIPER_BIN_PATH || undefined,
     piperModelPath: process.env.PIPER_MODEL_PATH || undefined,
     mediaStorageDir: process.env.MEDIA_STORAGE_DIR || undefined,
     ffmpegBinPath: process.env.FFMPEG_BIN_PATH || undefined,
     ffprobeBinPath: process.env.FFPROBE_BIN_PATH || undefined,
+    chromeBinPath: process.env.CHROME_BIN_PATH || undefined,
   });

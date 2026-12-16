@@ -179,6 +179,7 @@ export function createMediaService({
       summary: {
         total: serialized.length,
         images: serialized.filter((item) => item.type === "IMAGE").length,
+        videoClips: serialized.filter((item) => item.type === "VIDEO_CLIP").length,
         audio: serialized.filter((item) => item.type === "AUDIO").length,
         subtitles: serialized.filter((item) => item.type === "SUBTITLE").length,
       },

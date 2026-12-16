@@ -5,7 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { createLocalAssetStorage } from "@shorts/shared/storage";
 import { MockMediaProvider, MockTTSProvider } from "@shorts/ai-providers";
-import { buildTemplateElements, defaultContinuity, visualTemplateRegistry } from "@shorts/ai-core";
+import {
+  buildFallbackCanvasBody,
+  buildTemplateElements,
+  defaultContinuity,
+  visualTemplateRegistry,
+} from "@shorts/ai-core";
 import { createMediaPrepareProcessor } from "../src/processors/mediaPrepareProcessor.js";
 
 test("mediaPrepareProcessor resolves visual images, synthesizes scene WAV audio, and writes subtitles", async () => {
@@ -142,6 +147,304 @@ test("mediaPrepareProcessor resolves visual images, synthesizes scene WAV audio,
     assert.equal(await storage.exists(assets[1].storageKey), true);
     assert.equal(await storage.exists(assets[2].storageKey), true);
     assert.equal(jobUpdates[jobUpdates.length - 1].status, "COMPLETED");
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("mediaPrepareProcessor resolves script-driven VIDEO_CLIPs without templates and avoids duplicate IDs", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-worker-script-driven-"));
+  try {
+    const storage = createLocalAssetStorage({ rootDir: tempRoot });
+    const assets = [];
+    const seenExcludeIds = [];
+    let assetSeq = 0;
+
+    const database = {
+      generationJob: {
+        findFirst: async () => ({
+          id: "job-2",
+          userId: "user-a",
+          projectId: "proj-1",
+          startedAt: null,
+        }),
+        update: async () => {},
+      },
+      generatedScript: {
+        findFirst: async () => ({
+          id: "script-2",
+          userId: "user-a",
+          projectId: "proj-1",
+          title: "Goa Beaches",
+          status: "APPROVED",
+          language: "English",
+          scenes: [
+            {
+              id: "sc-1",
+              sceneNumber: 1,
+              duration: 5,
+              narration: "Golden sunrise hits Goa coastline.",
+              visualDescription: "Turquoise waves and palm trees in Goa at sunrise",
+              mood: "warm",
+            },
+            {
+              id: "sc-2",
+              sceneNumber: 2,
+              duration: 5,
+              narration: "Calm lagoons glow under twilight.",
+              visualDescription: "Quiet beach lagoon sunset palms",
+              mood: "serene",
+            },
+          ],
+          visualCompositions: [],
+        }),
+      },
+      generatedAsset: {
+        findMany: async ({ where }) =>
+          assets.filter(
+            (item) => item.type !== "SUBTITLE" && (!where?.type || item.type === where.type),
+          ),
+        deleteMany: async () => {},
+        upsert: async ({ where, create, update }) => {
+          const idx = assets.findIndex(
+            (item) =>
+              item.generatedScriptId === where.generatedScriptId_assetKey.generatedScriptId &&
+              item.assetKey === where.generatedScriptId_assetKey.assetKey,
+          );
+          if (idx === -1) {
+            const created = { id: `asset-${++assetSeq}`, ...create };
+            assets.push(created);
+            return created;
+          }
+          Object.assign(assets[idx], update);
+          return assets[idx];
+        },
+      },
+    };
+
+    let callIndex = 0;
+    const mediaProvider = {
+      name: "pexels",
+      async resolveVideo({ excludeIds }) {
+        seenExcludeIds.push(excludeIds);
+        callIndex += 1;
+        if (callIndex === 2) {
+          const err = new Error("No video");
+          err.code = "MEDIA_NOT_FOUND";
+          throw err;
+        }
+        return {
+          provider: "pexels",
+          providerAssetId: "video:101",
+          mimeType: "video/mp4",
+          bytes: Buffer.from("mp4-clip"),
+          width: 1080,
+          height: 1920,
+          durationSec: 6,
+          attribution: "Video by Creator on Pexels",
+        };
+      },
+      async resolveImage() {
+        return {
+          provider: "pexels",
+          providerAssetId: "photo:202",
+          mimeType: "image/jpeg",
+          bytes: Buffer.from("jpg-photo"),
+          width: 1080,
+          height: 1920,
+          attribution: "Photo by Photographer on Pexels",
+        };
+      },
+    };
+
+    const processor = createMediaPrepareProcessor({
+      database,
+      mediaProviderFactory: () => mediaProvider,
+      ttsProviderFactory: () => new MockTTSProvider(),
+      storageFactory: () => storage,
+      log: { info() {} },
+    });
+
+    const result = await processor({
+      data: {
+        generationJobId: "job-2",
+        userId: "user-a",
+        projectId: "proj-1",
+        generatedScriptId: "script-2",
+        options: {
+          visualMode: "script-driven",
+          mediaPreference: "video-or-image",
+          generateImages: true,
+          generateAudio: true,
+          generateSubtitles: true,
+        },
+      },
+      updateProgress: async () => {},
+    });
+
+    assert.equal(result.videoClipCount, 1);
+    assert.equal(result.imageCount, 1);
+    assert.equal(result.audioCount, 2);
+    assert.deepEqual(seenExcludeIds[1], ["video:101"]);
+    const clipAsset = assets.find((a) => a.type === "VIDEO_CLIP");
+    const imgAsset = assets.find((a) => a.type === "IMAGE");
+    assert.ok(clipAsset);
+    assert.ok(imgAsset);
+    assert.equal(await storage.exists(clipAsset.storageKey), true);
+    assert.equal(await storage.exists(imgAsset.storageKey), true);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("mediaPrepareProcessor aligns ai-animation clips to TTS duration, passes continuity, and repairs runtime errors", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-worker-ai-canvas-"));
+  try {
+    const storage = createLocalAssetStorage({ rootDir: tempRoot });
+    const assets = [];
+    const seenPrompts = [];
+    let assetSeq = 0;
+
+    const database = {
+      generationJob: {
+        findFirst: async () => ({
+          id: "job-3",
+          userId: "user-a",
+          projectId: "proj-1",
+          startedAt: null,
+        }),
+        update: async () => {},
+      },
+      generatedScript: {
+        findFirst: async () => ({
+          id: "script-3",
+          userId: "user-a",
+          projectId: "proj-1",
+          title: "Graph BFS Explained",
+          status: "APPROVED",
+          language: "English",
+          scenes: [
+            {
+              id: "sc-1",
+              sceneNumber: 1,
+              duration: 4,
+              narration: "Start BFS at node A and enqueue its neighbors.",
+              visualDescription: "Show graph nodes A, B, C and queue [A]",
+              mood: "educational",
+            },
+            {
+              id: "sc-2",
+              sceneNumber: 2,
+              duration: 4,
+              narration: "Visit B and C level by level.",
+              visualDescription: "Highlight edges A to B and A to C",
+              mood: "educational",
+            },
+          ],
+          visualCompositions: [],
+        }),
+      },
+      generatedAsset: {
+        findMany: async ({ where }) =>
+          assets.filter((item) => !where?.type || item.type === where.type),
+        deleteMany: async () => {},
+        upsert: async ({ where, create, update }) => {
+          const idx = assets.findIndex(
+            (item) =>
+              item.generatedScriptId === where.generatedScriptId_assetKey.generatedScriptId &&
+              item.assetKey === where.generatedScriptId_assetKey.assetKey,
+          );
+          if (idx === -1) {
+            const created = { id: `asset-${++assetSeq}`, ...create };
+            assets.push(created);
+            return created;
+          }
+          Object.assign(assets[idx], update);
+          return assets[idx];
+        },
+      },
+    };
+
+    const llmProvider = {
+      name: "groq",
+      async generateStructuredOutput({ userPrompt }) {
+        seenPrompts.push(userPrompt);
+        if (seenPrompts.length === 1) {
+          return {
+            title: "BFS Start",
+            visualSummary: "Graph A-B-C centered at (540,420)",
+            renderBody: "ctx.fillRect(0,0,width,height); undefinedHelperCall();",
+          };
+        }
+        return {
+          title: "BFS Step",
+          visualSummary: "Graph A-B-C centered at (540,420)",
+          renderBody: buildFallbackCanvasBody({ title: "Graph BFS" }),
+        };
+      },
+    };
+
+    const renderDurations = [];
+    let renderAttempts = 0;
+    const canvasRenderFn = async ({ renderBody, durationSec }) => {
+      renderAttempts += 1;
+      renderDurations.push(durationSec);
+      if (renderBody.includes("undefinedHelperCall")) {
+        const err = new Error("undefinedHelperCall is not defined");
+        err.code = "CANVAS_RUNTIME_ERROR";
+        throw err;
+      }
+      return { bytes: Buffer.from("mp4-canvas"), width: 1080, height: 1920, durationSec };
+    };
+
+    const processor = createMediaPrepareProcessor({
+      database,
+      llmProviderFactory: () => llmProvider,
+      ttsProviderFactory: () => ({
+        name: "piper",
+        async synthesize() {
+          return {
+            provider: "piper",
+            voice: "en_US-lessac-medium",
+            mimeType: "audio/wav",
+            audioBytes: Buffer.from("RIFF"),
+            durationMs: 3_250,
+            sampleRate: 22_050,
+            isMock: false,
+          };
+        },
+      }),
+      storageFactory: () => storage,
+      canvasRenderFn,
+      log: { info() {} },
+    });
+
+    const result = await processor({
+      data: {
+        generationJobId: "job-3",
+        userId: "user-a",
+        projectId: "proj-1",
+        generatedScriptId: "script-3",
+        options: {
+          visualMode: "ai-animation",
+          generateImages: true,
+          generateAudio: true,
+          generateSubtitles: true,
+        },
+      },
+      updateProgress: async () => {},
+    });
+
+    assert.equal(result.videoClipCount, 2);
+    assert.equal(result.audioCount, 2);
+    assert.equal(renderAttempts, 3);
+    assert.equal(renderDurations[0], 3.25);
+    assert.match(seenPrompts[1], /REPAIR NEEDED/u);
+    assert.match(seenPrompts[2], /Graph A-B-C centered at \(540,420\)/u);
+    const clipAssets = assets.filter((item) => item.type === "VIDEO_CLIP");
+    assert.equal(clipAssets.length, 2);
+    assert.equal(clipAssets[0].provider, "ai-canvas");
+    assert.equal(await storage.exists(clipAssets[0].storageKey), true);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

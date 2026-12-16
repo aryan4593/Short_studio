@@ -5,8 +5,11 @@ import {
   MediaProviderError,
   MockMediaProvider,
   MockTTSProvider,
+  OpenverseMediaProvider,
   PexelsMediaProvider,
   PiperTTSProvider,
+  PixabayMediaProvider,
+  buildPexelsSearchQueries,
   createPcmWavBuffer,
   parseWavInfo,
 } from "../src/index.js";
@@ -115,4 +118,237 @@ test("PiperTTSProvider invokes Piper CLI and parses generated WAV duration", asy
   assert.equal(output.sampleRate, 22_050);
   assert.equal(output.durationMs, 2_500);
   assert.equal(output.isMock, false);
+});
+
+test("buildPexelsSearchQueries strips camera jargon and returns broader fallback queries", () => {
+  const queries = buildPexelsSearchQueries(
+    "Slow aerial drone shot sweeping over turquoise Goa beach coastline at golden sunset",
+    undefined,
+    "Goa Beach Cinematic",
+  );
+  assert.ok(queries.length >= 2);
+  assert.match(queries[0], /goa/u);
+  assert.doesNotMatch(queries[0], /\b(drone|shot|sweeping|aerial)\b/u);
+});
+
+test("PexelsMediaProvider.resolveVideo picks portrait MP4 and respects excludeIds", async () => {
+  const requested = [];
+  const provider = new PexelsMediaProvider({
+    apiKey: "pexels-secret-key",
+    fetchFn: async (url) => {
+      requested.push(String(url));
+      if (String(url).startsWith("https://api.pexels.com/videos/search")) {
+        return new Response(
+          JSON.stringify({
+            videos: [
+              {
+                id: 111,
+                duration: 6,
+                width: 1080,
+                height: 1920,
+                url: "https://www.pexels.com/video/111",
+                user: { name: "Skip Creator" },
+                video_files: [
+                  {
+                    id: 1,
+                    width: 1080,
+                    height: 1920,
+                    file_type: "video/mp4",
+                    link: "https://videos.pexels.com/111.mp4",
+                  },
+                ],
+              },
+              {
+                id: 222,
+                duration: 8,
+                width: 1080,
+                height: 1920,
+                url: "https://www.pexels.com/video/222",
+                user: { name: "Goa Filmmaker" },
+                video_files: [
+                  {
+                    id: 2,
+                    width: 1080,
+                    height: 1920,
+                    file_type: "video/mp4",
+                    link: "https://videos.pexels.com/222-hd.mp4",
+                  },
+                  {
+                    id: 3,
+                    width: 540,
+                    height: 960,
+                    file_type: "video/mp4",
+                    link: "https://videos.pexels.com/222-sd.mp4",
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]), {
+        status: 200,
+        headers: { "content-type": "video/mp4" },
+      });
+    },
+  });
+
+  const clip = await provider.resolveVideo({
+    description: "Golden sunset waves crashing on Goa palm beach",
+    excludeIds: ["video:111"],
+  });
+  assert.match(requested[0], /\/videos\/search\?/u);
+  assert.match(requested[0], /orientation=portrait/u);
+  assert.equal(requested[1], "https://videos.pexels.com/222-hd.mp4");
+  assert.equal(clip.providerAssetId, "video:222");
+  assert.equal(clip.mimeType, "video/mp4");
+  assert.equal(clip.attribution, "Video by Goa Filmmaker on Pexels");
+});
+
+test("PixabayMediaProvider.resolveVideo picks portrait MP4 and respects excludeIds", async () => {
+  const requested = [];
+  const provider = new PixabayMediaProvider({
+    apiKey: "pixabay-secret-key",
+    fetchFn: async (url) => {
+      requested.push(String(url));
+      if (String(url).startsWith("https://pixabay.com/api/videos/")) {
+        return new Response(
+          JSON.stringify({
+            hits: [
+              {
+                id: 501,
+                duration: 7,
+                user: "OldUser",
+                pageURL: "https://pixabay.com/videos/501/",
+                videos: {
+                  medium: { width: 720, height: 1280, url: "https://cdn.pixabay.com/501.mp4" },
+                },
+              },
+              {
+                id: 502,
+                duration: 9,
+                user: "BeachCinematographer",
+                pageURL: "https://pixabay.com/videos/502/",
+                videos: {
+                  large: { width: 1080, height: 1920, url: "https://cdn.pixabay.com/502-hd.mp4" },
+                  small: { width: 540, height: 960, url: "https://cdn.pixabay.com/502-sd.mp4" },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]), {
+        status: 200,
+        headers: { "content-type": "video/mp4" },
+      });
+    },
+  });
+
+  const clip = await provider.resolveVideo({
+    description: "Goa beach sunset palm trees",
+    excludeIds: ["video:501"],
+  });
+  assert.match(requested[0], /^https:\/\/pixabay\.com\/api\/videos\/\?/u);
+  assert.match(requested[0], /key=pixabay-secret-key/u);
+  assert.equal(requested[1], "https://cdn.pixabay.com/502-hd.mp4");
+  assert.equal(clip.provider, "pixabay");
+  assert.equal(clip.providerAssetId, "video:502");
+  assert.equal(clip.mimeType, "video/mp4");
+  assert.equal(clip.attribution, "Video by BeachCinematographer on Pixabay");
+});
+
+test("PixabayMediaProvider.resolveImage searches vertical photos and downloads bytes", async () => {
+  const requested = [];
+  const provider = new PixabayMediaProvider({
+    apiKey: "pixabay-secret-key",
+    fetchFn: async (url) => {
+      requested.push(String(url));
+      if (String(url).startsWith("https://pixabay.com/api/")) {
+        return new Response(
+          JSON.stringify({
+            hits: [
+              {
+                id: 888,
+                imageWidth: 1080,
+                imageHeight: 1920,
+                user: "CoastalPhoto",
+                pageURL: "https://pixabay.com/photos/888/",
+                tags: "goa, beach, sunset",
+                largeImageURL: "https://cdn.pixabay.com/888.jpg",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+
+  const img = await provider.resolveImage({ description: "Goa coastline sunset" });
+  assert.match(requested[0], /orientation=vertical/u);
+  assert.equal(img.provider, "pixabay");
+  assert.equal(img.providerAssetId, "888");
+  assert.equal(img.mimeType, "image/jpeg");
+  assert.equal(img.attribution, "Photo by CoastalPhoto on Pixabay");
+});
+
+test("OpenverseMediaProvider searches tall photos without an API key and falls back across broken hosts", async () => {
+  const requested = [];
+  const provider = new OpenverseMediaProvider({
+    fetchFn: async (url) => {
+      const urlStr = String(url);
+      requested.push(urlStr);
+      if (urlStr.startsWith("https://api.openverse.org/v1/images/")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "ov-skip",
+                width: 800,
+                height: 1200,
+                url: "https://example.com/skip.jpg",
+              },
+              {
+                id: "ov-broken",
+                width: 900,
+                height: 1400,
+                url: "https://example.com/broken.jpg",
+                thumbnail: "https://api.openverse.org/v1/images/ov-broken/thumb/",
+                creator: "Goa Explorer",
+                license: "by",
+                license_version: "4.0",
+                foreign_landing_url: "https://example.com/landing",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (urlStr === "https://example.com/broken.jpg") {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response(new Uint8Array(256).fill(0xff), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+
+  const asset = await provider.resolveImage({
+    description: "Goa palm beach sunset",
+    excludeIds: ["ov-skip"],
+  });
+  assert.match(requested[0], /aspect_ratio=tall/u);
+  assert.equal(asset.provider, "openverse");
+  assert.equal(asset.providerAssetId, "ov-broken");
+  assert.equal(asset.mimeType, "image/jpeg");
+  assert.equal(asset.license, "CC BY 4.0");
+  assert.equal(asset.attribution, "Photo by Goa Explorer (Openverse)");
 });

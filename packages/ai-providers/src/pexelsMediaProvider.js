@@ -5,17 +5,162 @@ const extensionMimeMap = {
   jpeg: "image/jpeg",
   png: "image/png",
   webp: "image/webp",
+  mp4: "video/mp4",
 };
 
-function mimeFromUrl(url, headerType) {
-  if (typeof headerType === "string" && headerType.startsWith("image/")) {
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "but",
+  "of",
+  "in",
+  "on",
+  "at",
+  "to",
+  "for",
+  "with",
+  "by",
+  "from",
+  "into",
+  "over",
+  "across",
+  "through",
+  "during",
+  "while",
+  "as",
+  "is",
+  "are",
+  "was",
+  "were",
+  "shot",
+  "camera",
+  "tracking",
+  "pan",
+  "panning",
+  "zoom",
+  "zooming",
+  "close",
+  "closeup",
+  "wide",
+  "angle",
+  "slow",
+  "slowly",
+  "fast",
+  "motion",
+  "cinematic",
+  "scene",
+  "visual",
+  "visuals",
+  "footage",
+  "clip",
+  "video",
+  "showing",
+  "shows",
+  "depicting",
+  "featuring",
+  "captures",
+  "capturing",
+  "view",
+  "views",
+  "sweeping",
+  "gliding",
+  "moving",
+  "drone",
+  "aerial",
+  "style",
+  "look",
+]);
+
+function extractKeywords(text, limit = 5) {
+  const words = String(text ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/gu, " ")
+    .split(/\s+/u)
+    .map((word) => word.trim())
+    .filter((word) => word.length >= 3 && !STOP_WORDS.has(word));
+  const unique = [];
+  for (const word of words) {
+    if (!unique.includes(word)) unique.push(word);
+    if (unique.length >= limit) break;
+  }
+  return unique;
+}
+
+/**
+ * Produces progressively broader stock-search queries from a verbose scene description
+ * so Pexels returns relevant visuals without failing on camera-direction jargon.
+ * @param {string} [description]
+ * @param {string} [generationRequest]
+ * @param {string} [fallbackQuery]
+ */
+export function buildPexelsSearchQueries(description, generationRequest, fallbackQuery) {
+  const raw = String(description || generationRequest || "").trim();
+  const candidates = [];
+  const pushQuery = (q) => {
+    const clean = String(q ?? "")
+      .trim()
+      .slice(0, 120);
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  const primaryKeywords = extractKeywords(raw, 5);
+  if (primaryKeywords.length >= 2) {
+    pushQuery(primaryKeywords.join(" "));
+  }
+  if (raw) {
+    pushQuery(raw.slice(0, 80));
+  }
+  if (primaryKeywords.length >= 3) {
+    pushQuery(primaryKeywords.slice(0, 2).join(" "));
+  } else if (primaryKeywords.length === 1) {
+    pushQuery(primaryKeywords[0]);
+  }
+  const fallbackKeywords = extractKeywords(fallbackQuery, 3);
+  if (fallbackKeywords.length) {
+    pushQuery(fallbackKeywords.join(" "));
+  }
+  if (!candidates.length) {
+    pushQuery("cinematic nature background");
+  }
+  return candidates;
+}
+
+function mimeFromUrl(url, headerType, fallbackMime = "image/jpeg") {
+  if (
+    typeof headerType === "string" &&
+    (headerType.startsWith("image/") || headerType.startsWith("video/"))
+  ) {
     return headerType.split(";")[0].trim().toLowerCase();
   }
   const match = /\.([a-zA-Z0-9]+)(?:$|\?)/u.exec(url);
-  return extensionMimeMap[match?.[1]?.toLowerCase()] ?? "image/jpeg";
+  return extensionMimeMap[match?.[1]?.toLowerCase()] ?? fallbackMime;
 }
 
-/** Licensed stock photo adapter backed by the Pexels Search API. */
+function selectBestVideoFile(videoFiles = [], aspectRatio = "9:16") {
+  const mp4Files = videoFiles.filter(
+    (file) => file?.link && (!file.file_type || file.file_type === "video/mp4"),
+  );
+  if (!mp4Files.length) return null;
+
+  const preferPortrait = aspectRatio === "9:16";
+  const scored = mp4Files
+    .map((file) => {
+      const w = Number(file.width ?? 0);
+      const h = Number(file.height ?? 0);
+      const isPortrait = h >= w;
+      const orientationScore = preferPortrait === isPortrait ? 1_000 : 0;
+      const hdScore = w >= 720 && w <= 1920 ? 300 : w > 1920 ? 150 : 50;
+      return { file, score: orientationScore + hdScore + Math.min(w, 1920) / 100 };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.file ?? mp4Files[0];
+}
+
+/** Licensed stock photo and video adapter backed by the Pexels Search API. */
 export class PexelsMediaProvider {
   constructor({ apiKey, timeoutMs = 30_000, fetchFn = fetch } = {}) {
     if (!apiKey) {
@@ -27,17 +172,10 @@ export class PexelsMediaProvider {
     this.fetchFn = fetchFn;
   }
 
-  async resolveImage({ description, generationRequest, aspectRatio = "9:16" }) {
-    const query = (description || generationRequest || "abstract background").slice(0, 120);
-    const orientation = aspectRatio === "9:16" ? "portrait" : "landscape";
-    const searchUrl = new URL("https://api.pexels.com/v1/search");
-    searchUrl.searchParams.set("query", query);
-    searchUrl.searchParams.set("orientation", orientation);
-    searchUrl.searchParams.set("per_page", "3");
-
-    let searchResponse;
+  async #fetchJson(url) {
+    let response;
     try {
-      searchResponse = await this.fetchFn(searchUrl.toString(), {
+      response = await this.fetchFn(url, {
         headers: { Authorization: this.apiKey },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
@@ -48,41 +186,29 @@ export class PexelsMediaProvider {
       });
     }
 
-    if (!searchResponse.ok) {
-      throw new MediaProviderError(`Pexels returned HTTP ${searchResponse.status}.`, {
+    if (!response.ok) {
+      throw new MediaProviderError(`Pexels returned HTTP ${response.status}.`, {
         code:
-          searchResponse.status === 401 || searchResponse.status === 403
+          response.status === 401 || response.status === 403
             ? "MEDIA_AUTH_ERROR"
-            : searchResponse.status === 429
+            : response.status === 429
               ? "MEDIA_RATE_LIMITED"
               : "MEDIA_HTTP_ERROR",
-        status: searchResponse.status,
+        status: response.status,
       });
     }
 
-    const payload = await searchResponse.json();
-    const photo = payload?.photos?.[0];
-    if (!photo) {
-      throw new MediaProviderError(`No Pexels stock photo found for "${query}".`, {
-        code: "MEDIA_NOT_FOUND",
-      });
-    }
+    return response.json();
+  }
 
-    const imageUrl =
-      photo.src?.portrait || photo.src?.large2x || photo.src?.large || photo.src?.original;
-    if (!imageUrl) {
-      throw new MediaProviderError("Pexels photo record is missing an image URL.", {
-        code: "MEDIA_INVALID_RESPONSE",
-      });
-    }
-
+  async #downloadBytes(assetUrl, fallbackMime) {
     let downloadResponse;
     try {
-      downloadResponse = await this.fetchFn(imageUrl, {
+      downloadResponse = await this.fetchFn(assetUrl, {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (cause) {
-      throw new MediaProviderError("Failed to download selected Pexels image.", {
+      throw new MediaProviderError("Failed to download selected Pexels media.", {
         code: cause?.name === "TimeoutError" ? "MEDIA_TIMEOUT" : "MEDIA_UNAVAILABLE",
         cause,
       });
@@ -99,25 +225,157 @@ export class PexelsMediaProvider {
     }
 
     const bytes = Buffer.from(await downloadResponse.arrayBuffer());
-    const mimeType = mimeFromUrl(imageUrl, downloadResponse.headers?.get?.("content-type"));
+    const mimeType = mimeFromUrl(
+      assetUrl,
+      downloadResponse.headers?.get?.("content-type"),
+      fallbackMime,
+    );
+    return { bytes, mimeType };
+  }
+
+  async resolveImage({
+    description,
+    generationRequest,
+    aspectRatio = "9:16",
+    excludeIds = [],
+    fallbackQuery,
+  }) {
+    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const orientation = aspectRatio === "9:16" ? "portrait" : "landscape";
+    const excluded = new Set((excludeIds ?? []).map(String));
+
+    let chosenPhoto = null;
+    let matchedQuery = queries[0];
+
+    for (const query of queries) {
+      const searchUrl = new URL("https://api.pexels.com/v1/search");
+      searchUrl.searchParams.set("query", query);
+      searchUrl.searchParams.set("orientation", orientation);
+      searchUrl.searchParams.set("per_page", "8");
+
+      const payload = await this.#fetchJson(searchUrl.toString());
+      const photos = Array.isArray(payload?.photos) ? payload.photos : [];
+      const candidate = photos.find((photo) => !excluded.has(String(photo.id))) ?? photos[0];
+      if (candidate) {
+        chosenPhoto = candidate;
+        matchedQuery = query;
+        break;
+      }
+    }
+
+    if (!chosenPhoto) {
+      throw new MediaProviderError(`No Pexels stock photo found for "${queries[0]}".`, {
+        code: "MEDIA_NOT_FOUND",
+      });
+    }
+
+    const imageUrl =
+      chosenPhoto.src?.portrait ||
+      chosenPhoto.src?.large2x ||
+      chosenPhoto.src?.large ||
+      chosenPhoto.src?.original;
+    if (!imageUrl) {
+      throw new MediaProviderError("Pexels photo record is missing an image URL.", {
+        code: "MEDIA_INVALID_RESPONSE",
+      });
+    }
+
+    const { bytes, mimeType } = await this.#downloadBytes(imageUrl, "image/jpeg");
 
     return {
       provider: this.name,
-      providerAssetId: String(photo.id),
+      providerAssetId: String(chosenPhoto.id),
       mimeType,
       bytes,
-      width: photo.width ?? undefined,
-      height: photo.height ?? undefined,
+      width: chosenPhoto.width ?? undefined,
+      height: chosenPhoto.height ?? undefined,
       license: "Pexels License",
-      attribution: photo.photographer ? `Photo by ${photo.photographer} on Pexels` : "Pexels",
+      attribution: chosenPhoto.photographer
+        ? `Photo by ${chosenPhoto.photographer} on Pexels`
+        : "Pexels",
       isMock: false,
       metadata: {
         isMock: false,
-        query,
-        pexelsUrl: photo.url,
-        photographer: photo.photographer,
-        photographerUrl: photo.photographer_url,
-        alt: photo.alt,
+        query: matchedQuery,
+        pexelsUrl: chosenPhoto.url,
+        photographer: chosenPhoto.photographer,
+        photographerUrl: chosenPhoto.photographer_url,
+        alt: chosenPhoto.alt,
+      },
+    };
+  }
+
+  async resolveVideo({
+    description,
+    generationRequest,
+    aspectRatio = "9:16",
+    minDurationSec = 3,
+    excludeIds = [],
+    fallbackQuery,
+  }) {
+    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const orientation = aspectRatio === "9:16" ? "portrait" : "landscape";
+    const excluded = new Set((excludeIds ?? []).map(String));
+
+    let chosenVideo = null;
+    let matchedQuery = queries[0];
+
+    for (const query of queries) {
+      const searchUrl = new URL("https://api.pexels.com/videos/search");
+      searchUrl.searchParams.set("query", query);
+      searchUrl.searchParams.set("orientation", orientation);
+      searchUrl.searchParams.set("per_page", "8");
+
+      const payload = await this.#fetchJson(searchUrl.toString());
+      const videos = Array.isArray(payload?.videos) ? payload.videos : [];
+      const fresh = videos.filter(
+        (item) => !excluded.has(`video:${item.id}`) && !excluded.has(String(item.id)),
+      );
+      const pool = fresh.length ? fresh : videos;
+      const candidate =
+        pool.find((item) => Number(item.duration ?? 0) >= minDurationSec) ?? pool[0];
+      if (candidate) {
+        chosenVideo = candidate;
+        matchedQuery = query;
+        break;
+      }
+    }
+
+    if (!chosenVideo) {
+      throw new MediaProviderError(`No Pexels stock video found for "${queries[0]}".`, {
+        code: "MEDIA_NOT_FOUND",
+      });
+    }
+
+    const file = selectBestVideoFile(chosenVideo.video_files, aspectRatio);
+    if (!file?.link) {
+      throw new MediaProviderError("Pexels video record is missing a downloadable MP4 file.", {
+        code: "MEDIA_INVALID_RESPONSE",
+      });
+    }
+
+    const { bytes, mimeType } = await this.#downloadBytes(file.link, "video/mp4");
+
+    return {
+      provider: this.name,
+      providerAssetId: `video:${chosenVideo.id}`,
+      mimeType,
+      bytes,
+      width: file.width ?? chosenVideo.width ?? undefined,
+      height: file.height ?? chosenVideo.height ?? undefined,
+      durationSec: chosenVideo.duration ?? undefined,
+      license: "Pexels License",
+      attribution: chosenVideo.user?.name
+        ? `Video by ${chosenVideo.user.name} on Pexels`
+        : "Pexels Video",
+      isMock: false,
+      metadata: {
+        isMock: false,
+        query: matchedQuery,
+        pexelsUrl: chosenVideo.url,
+        creator: chosenVideo.user?.name,
+        creatorUrl: chosenVideo.user?.url,
+        durationSec: chosenVideo.duration,
       },
     };
   }

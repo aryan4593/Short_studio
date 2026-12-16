@@ -1,20 +1,34 @@
 import { createHash } from "node:crypto";
 import { UnrecoverableError } from "bullmq";
 import {
+  buildFallbackCanvasBody,
+  collectUnresolvedAssetRefs,
   formatSrt,
   formatVtt,
   generateSceneSubtitleCues,
+  planSceneCanvasAnimation,
   resolveCompositionAssets,
 } from "@shorts/ai-core";
+import { renderCanvasAnimationToMp4 } from "@shorts/video-engine";
 import { mediaPrepareJobPayloadSchema } from "@shorts/shared/jobs";
 import { prisma } from "@shorts/database";
 import { workerConfig } from "../config/env.js";
+import { createConfiguredLLMProvider } from "../services/llmProvider.js";
 import {
   createConfiguredAssetStorage,
   createConfiguredMediaProvider,
   createConfiguredTTSProvider,
 } from "../services/mediaProviders.js";
 import { logger } from "../services/logger.js";
+
+const visualMimeToExtension = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/svg+xml": "svg",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+};
 
 function hashText(text) {
   return createHash("sha256")
@@ -23,12 +37,67 @@ function hashText(text) {
     .slice(0, 16);
 }
 
+function compositionHasImageRefs(composition) {
+  if (!composition) return false;
+  if (collectUnresolvedAssetRefs(composition).length > 0) return true;
+  if (composition.background?.type === "image" && composition.background.asset) return true;
+  if (
+    composition.background?.type === "layered" &&
+    Array.isArray(composition.background.layers) &&
+    composition.background.layers.some((layer) => layer?.type === "image" && layer.asset)
+  ) {
+    return true;
+  }
+  return Array.isArray(composition.elements)
+    ? composition.elements.some(
+        (el) => (el.type === "image" || el.type === "background") && el.asset,
+      )
+    : false;
+}
+
+async function resolveSceneScriptDrivenMedia({
+  mediaProvider,
+  scene,
+  scriptTitle,
+  mediaPreference,
+  excludeIds,
+}) {
+  const description = scene.visualDescription || scene.narration || scriptTitle || "Scene visual";
+  const requestInput = {
+    description,
+    generationRequest: scene.narration || description,
+    aspectRatio: "9:16",
+    style: scene.mood,
+    excludeIds: [...excludeIds],
+    fallbackQuery: scriptTitle || undefined,
+  };
+
+  if (mediaPreference !== "image-only" && typeof mediaProvider.resolveVideo === "function") {
+    try {
+      return await mediaProvider.resolveVideo({
+        ...requestInput,
+        minDurationSec: Math.min(8, Math.max(2, Number(scene.duration ?? 4))),
+      });
+    } catch (error) {
+      if (error?.code !== "MEDIA_NOT_FOUND") {
+        throw error;
+      }
+    }
+  }
+
+  return mediaProvider.resolveImage(requestInput);
+}
+
 /** Creates the persistent, injectable BullMQ processor for Phase 3B media, TTS, and subtitles. */
 export function createMediaPrepareProcessor({
   database = prisma,
   mediaProviderFactory = createConfiguredMediaProvider,
   ttsProviderFactory = createConfiguredTTSProvider,
+  llmProviderFactory = createConfiguredLLMProvider,
   storageFactory = createConfiguredAssetStorage,
+  canvasRenderFn = renderCanvasAnimationToMp4,
+  ffmpegBin = workerConfig.ffmpegBinPath,
+  chromeBin = workerConfig.chromeBinPath,
   wordsPerMinute = workerConfig.scriptWordsPerMinute,
   log = logger,
 } = {}) {
@@ -85,92 +154,15 @@ export function createMediaPrepareProcessor({
     const storage = storageFactory();
     const options = payload.options;
     const compositionByScene = new Map(
-      script.visualCompositions.map((record) => [record.scriptSceneId, record]),
+      (script.visualCompositions ?? []).map((record) => [record.scriptSceneId, record]),
     );
     const createdAssetIds = [];
     let imageCount = 0;
+    let videoClipCount = 0;
     let audioCount = 0;
     let subtitleAssetId = null;
 
     try {
-      if (options.generateImages) {
-        const mediaProvider = mediaProviderFactory();
-        for (const scene of targetScenes) {
-          const visualRecord = compositionByScene.get(scene.id);
-          if (!visualRecord?.composition || visualRecord.status !== "READY") continue;
-
-          const result = await resolveCompositionAssets({
-            composition: visualRecord.composition,
-            mediaProvider,
-            storage,
-            projectId: script.projectId,
-            scriptId: script.id,
-            sceneId: scene.id,
-            force: options.force,
-            persistAsset: async (descriptor) => {
-              const saved = await database.generatedAsset.upsert({
-                where: {
-                  generatedScriptId_assetKey: {
-                    generatedScriptId: script.id,
-                    assetKey: descriptor.assetKey,
-                  },
-                },
-                create: {
-                  userId: payload.userId,
-                  projectId: script.projectId,
-                  generatedScriptId: script.id,
-                  scriptSceneId: scene.id,
-                  generationJobId: storedJob.id,
-                  assetKey: descriptor.assetKey,
-                  type: "IMAGE",
-                  status: "READY",
-                  provider: descriptor.provider,
-                  storageKey: descriptor.storageKey,
-                  mimeType: descriptor.mimeType,
-                  sizeBytes: BigInt(descriptor.sizeBytes),
-                  metadata: {
-                    ...descriptor.metadata,
-                    providerAssetId: descriptor.providerAssetId,
-                    sceneNumber: scene.sceneNumber,
-                  },
-                  errorMessage: null,
-                },
-                update: {
-                  generationJobId: storedJob.id,
-                  status: "READY",
-                  provider: descriptor.provider,
-                  storageKey: descriptor.storageKey,
-                  mimeType: descriptor.mimeType,
-                  sizeBytes: BigInt(descriptor.sizeBytes),
-                  metadata: {
-                    ...descriptor.metadata,
-                    providerAssetId: descriptor.providerAssetId,
-                    sceneNumber: scene.sceneNumber,
-                  },
-                  errorMessage: null,
-                },
-              });
-              createdAssetIds.push(saved.id);
-              imageCount += 1;
-              return saved;
-            },
-          });
-
-          if (result.resolvedAssets.length > 0) {
-            await database.visualComposition.update({
-              where: { id: visualRecord.id },
-              data: { composition: result.composition },
-            });
-          }
-        }
-      }
-
-      await job.updateProgress(40);
-      await database.generationJob.update({
-        where: { id: storedJob.id },
-        data: { currentStage: "tts-audio", progress: 40 },
-      });
-
       const existingAudio = await database.generatedAsset.findMany({
         where: {
           userId: payload.userId,
@@ -179,10 +171,13 @@ export function createMediaPrepareProcessor({
         },
       });
       const existingAudioByScene = new Map(
-        existingAudio.map((asset) => [asset.scriptSceneId, asset]),
+        existingAudio
+          .filter((asset) => asset.type === "AUDIO")
+          .map((asset) => [asset.scriptSceneId, asset]),
       );
 
-      if (options.generateAudio) {
+      async function prepareAudioAssets() {
+        if (!options.generateAudio) return;
         const ttsProvider = ttsProviderFactory();
         for (const scene of targetScenes) {
           const narrationHash = hashText(`${options.voice ?? ""}:${scene.narration}`);
@@ -266,6 +261,423 @@ export function createMediaPrepareProcessor({
           createdAssetIds.push(saved.id);
           audioCount += 1;
         }
+      }
+
+      if (options.visualMode === "ai-animation") {
+        await database.generationJob.update({
+          where: { id: storedJob.id },
+          data: { currentStage: "tts-audio", progress: 15 },
+        });
+        await job.updateProgress(15);
+        await prepareAudioAssets();
+      }
+
+      if (options.generateImages) {
+        if (options.visualMode === "ai-animation") {
+          await database.generationJob.update({
+            where: { id: storedJob.id },
+            data: { currentStage: "ai-animation", progress: 40 },
+          });
+          await job.updateProgress(40);
+
+          const llmProvider = llmProviderFactory();
+          const existingVisualAssets = (
+            await database.generatedAsset.findMany({
+              where: {
+                userId: payload.userId,
+                generatedScriptId: script.id,
+                type: { in: ["IMAGE", "VIDEO_CLIP"] },
+              },
+            })
+          ).filter((asset) => asset.type === "IMAGE" || asset.type === "VIDEO_CLIP");
+
+          let previousVisualSummary = null;
+          for (let index = 0; index < targetScenes.length; index += 1) {
+            const scene = targetScenes[index];
+            const audioDurationMs = existingAudioByScene.get(scene.id)?.metadata?.durationMs;
+            const durationSec = Math.max(
+              1,
+              Number(audioDurationMs || Number(scene.duration ?? 5) * 1_000) / 1_000,
+            );
+            const sceneHash = hashText(
+              `ai-canvas:${durationSec.toFixed(2)}:${scene.narration}:${scene.visualDescription ?? ""}`,
+            );
+            const existingForScene = existingVisualAssets.find(
+              (asset) =>
+                asset.scriptSceneId === scene.id &&
+                asset.type === "VIDEO_CLIP" &&
+                asset.status === "READY" &&
+                asset.provider === "ai-canvas" &&
+                asset.metadata?.sceneHash === sceneHash,
+            );
+            if (!options.force && existingForScene) {
+              createdAssetIds.push(existingForScene.id);
+              videoClipCount += 1;
+              previousVisualSummary =
+                existingForScene.metadata?.visualSummary ?? previousVisualSummary;
+              continue;
+            }
+
+            let planned = await planSceneCanvasAnimation({
+              llmProvider,
+              script,
+              scene,
+              sceneIndex: index,
+              durationSec,
+              previousVisualSummary,
+            });
+
+            let rendered;
+            try {
+              rendered = await canvasRenderFn({
+                renderBody: planned.renderBody,
+                durationSec,
+                ffmpegBin,
+                chromeBin,
+              });
+            } catch (error) {
+              if (error?.code === "CANVAS_RUNTIME_ERROR" && !planned.isFallback) {
+                const repaired = await planSceneCanvasAnimation({
+                  llmProvider,
+                  script,
+                  scene,
+                  sceneIndex: index,
+                  durationSec,
+                  previousVisualSummary,
+                  initialRepairError: error.message,
+                  initialBrokenBody: planned.renderBody,
+                });
+                try {
+                  rendered = await canvasRenderFn({
+                    renderBody: repaired.renderBody,
+                    durationSec,
+                    ffmpegBin,
+                    chromeBin,
+                  });
+                  planned = repaired;
+                } catch {
+                  const fallbackBody = buildFallbackCanvasBody({
+                    title: script.title,
+                    narration: scene.narration,
+                    visualDescription: scene.visualDescription,
+                  });
+                  rendered = await canvasRenderFn({
+                    renderBody: fallbackBody,
+                    durationSec,
+                    ffmpegBin,
+                    chromeBin,
+                  });
+                  planned = { ...repaired, renderBody: fallbackBody, isFallback: true };
+                }
+              } else {
+                throw error;
+              }
+            }
+
+            const storageKey = `${script.projectId}/${script.id}/clips/scene-${scene.sceneNumber}.mp4`;
+            const stored = await storage.putObject({ key: storageKey, body: rendered.bytes });
+            const assetKey = `video-clip:scene:${scene.id}`;
+
+            if (typeof database.generatedAsset.deleteMany === "function") {
+              await database.generatedAsset.deleteMany({
+                where: {
+                  generatedScriptId: script.id,
+                  scriptSceneId: scene.id,
+                  assetKey: `image:scene:${scene.id}:main`,
+                },
+              });
+            }
+
+            const metadata = {
+              isMock: false,
+              title: planned.title,
+              visualSummary: planned.visualSummary,
+              durationSec,
+              width: rendered.width ?? 1080,
+              height: rendered.height ?? 1920,
+              sceneNumber: scene.sceneNumber,
+              sceneHash,
+              isFallback: Boolean(planned.isFallback),
+              visualMode: "ai-animation",
+              attribution: "Generated Canvas Animation",
+            };
+
+            const saved = await database.generatedAsset.upsert({
+              where: {
+                generatedScriptId_assetKey: {
+                  generatedScriptId: script.id,
+                  assetKey,
+                },
+              },
+              create: {
+                userId: payload.userId,
+                projectId: script.projectId,
+                generatedScriptId: script.id,
+                scriptSceneId: scene.id,
+                generationJobId: storedJob.id,
+                assetKey,
+                type: "VIDEO_CLIP",
+                status: "READY",
+                provider: "ai-canvas",
+                storageKey: stored.storageKey,
+                mimeType: "video/mp4",
+                sizeBytes: BigInt(stored.sizeBytes),
+                metadata,
+                errorMessage: null,
+              },
+              update: {
+                generationJobId: storedJob.id,
+                type: "VIDEO_CLIP",
+                status: "READY",
+                provider: "ai-canvas",
+                storageKey: stored.storageKey,
+                mimeType: "video/mp4",
+                sizeBytes: BigInt(stored.sizeBytes),
+                metadata,
+                errorMessage: null,
+              },
+            });
+            createdAssetIds.push(saved.id);
+            videoClipCount += 1;
+            previousVisualSummary = planned.visualSummary;
+
+            const sceneProgress = 40 + Math.round(((index + 1) / targetScenes.length) * 32);
+            await job.updateProgress(sceneProgress);
+            await database.generationJob.update({
+              where: { id: storedJob.id },
+              data: { progress: sceneProgress },
+            });
+          }
+        } else {
+          const mediaProvider = mediaProviderFactory();
+          const useTemplateMode =
+            options.visualMode === "template"
+              ? true
+              : options.visualMode === "script-driven"
+                ? false
+                : targetScenes.some((scene) => {
+                    const visualRecord = compositionByScene.get(scene.id);
+                    return (
+                      visualRecord?.status === "READY" &&
+                      compositionHasImageRefs(visualRecord.composition)
+                    );
+                  });
+
+          if (useTemplateMode) {
+            for (const scene of targetScenes) {
+              const visualRecord = compositionByScene.get(scene.id);
+              if (!visualRecord?.composition || visualRecord.status !== "READY") continue;
+
+              const result = await resolveCompositionAssets({
+                composition: visualRecord.composition,
+                mediaProvider,
+                storage,
+                projectId: script.projectId,
+                scriptId: script.id,
+                sceneId: scene.id,
+                force: options.force,
+                persistAsset: async (descriptor) => {
+                  const saved = await database.generatedAsset.upsert({
+                    where: {
+                      generatedScriptId_assetKey: {
+                        generatedScriptId: script.id,
+                        assetKey: descriptor.assetKey,
+                      },
+                    },
+                    create: {
+                      userId: payload.userId,
+                      projectId: script.projectId,
+                      generatedScriptId: script.id,
+                      scriptSceneId: scene.id,
+                      generationJobId: storedJob.id,
+                      assetKey: descriptor.assetKey,
+                      type: "IMAGE",
+                      status: "READY",
+                      provider: descriptor.provider,
+                      storageKey: descriptor.storageKey,
+                      mimeType: descriptor.mimeType,
+                      sizeBytes: BigInt(descriptor.sizeBytes),
+                      metadata: {
+                        ...descriptor.metadata,
+                        providerAssetId: descriptor.providerAssetId,
+                        sceneNumber: scene.sceneNumber,
+                      },
+                      errorMessage: null,
+                    },
+                    update: {
+                      generationJobId: storedJob.id,
+                      status: "READY",
+                      provider: descriptor.provider,
+                      storageKey: descriptor.storageKey,
+                      mimeType: descriptor.mimeType,
+                      sizeBytes: BigInt(descriptor.sizeBytes),
+                      metadata: {
+                        ...descriptor.metadata,
+                        providerAssetId: descriptor.providerAssetId,
+                        sceneNumber: scene.sceneNumber,
+                      },
+                      errorMessage: null,
+                    },
+                  });
+                  createdAssetIds.push(saved.id);
+                  imageCount += 1;
+                  return saved;
+                },
+              });
+
+              if (result.resolvedAssets.length > 0) {
+                await database.visualComposition.update({
+                  where: { id: visualRecord.id },
+                  data: { composition: result.composition },
+                });
+              }
+            }
+          } else {
+            const existingVisualAssets = (
+              await database.generatedAsset.findMany({
+                where: {
+                  userId: payload.userId,
+                  generatedScriptId: script.id,
+                  type: { in: ["IMAGE", "VIDEO_CLIP"] },
+                },
+              })
+            ).filter((asset) => asset.type === "IMAGE" || asset.type === "VIDEO_CLIP");
+
+            const usedProviderIds = new Set(
+              existingVisualAssets
+                .filter(
+                  (asset) =>
+                    asset.status === "READY" &&
+                    asset.provider === mediaProvider.name &&
+                    !targetScenes.some((scene) => scene.id === asset.scriptSceneId) &&
+                    asset.metadata?.providerAssetId,
+                )
+                .map((asset) => String(asset.metadata.providerAssetId)),
+            );
+
+            for (const scene of targetScenes) {
+              const description =
+                scene.visualDescription || scene.narration || script.title || "Scene visual";
+              const descriptionHash = hashText(
+                `${mediaProvider.name}:${options.mediaPreference}:${description}`,
+              );
+              const existingForScene = existingVisualAssets.find(
+                (asset) =>
+                  asset.scriptSceneId === scene.id &&
+                  asset.status === "READY" &&
+                  asset.provider === mediaProvider.name &&
+                  asset.metadata?.descriptionHash === descriptionHash,
+              );
+              if (!options.force && existingForScene) {
+                if (existingForScene.metadata?.providerAssetId) {
+                  usedProviderIds.add(String(existingForScene.metadata.providerAssetId));
+                }
+                createdAssetIds.push(existingForScene.id);
+                if (existingForScene.type === "VIDEO_CLIP") videoClipCount += 1;
+                else imageCount += 1;
+                continue;
+              }
+
+              const resolved = await resolveSceneScriptDrivenMedia({
+                mediaProvider,
+                scene,
+                scriptTitle: script.title,
+                mediaPreference: options.mediaPreference,
+                excludeIds: usedProviderIds,
+              });
+              if (resolved.providerAssetId) {
+                usedProviderIds.add(String(resolved.providerAssetId));
+              }
+
+              const isVideoClip = String(resolved.mimeType ?? "").startsWith("video/");
+              const assetType = isVideoClip ? "VIDEO_CLIP" : "IMAGE";
+              const assetKey = isVideoClip
+                ? `video-clip:scene:${scene.id}`
+                : `image:scene:${scene.id}:main`;
+              const oppositeKey = isVideoClip
+                ? `image:scene:${scene.id}:main`
+                : `video-clip:scene:${scene.id}`;
+              const extension =
+                visualMimeToExtension[resolved.mimeType] ?? (isVideoClip ? "mp4" : "bin");
+              const storageKey = isVideoClip
+                ? `${script.projectId}/${script.id}/clips/scene-${scene.sceneNumber}.${extension}`
+                : `${script.projectId}/${script.id}/images/scene-${scene.sceneNumber}-main.${extension}`;
+              const stored = await storage.putObject({ key: storageKey, body: resolved.bytes });
+
+              if (typeof database.generatedAsset.deleteMany === "function") {
+                await database.generatedAsset.deleteMany({
+                  where: {
+                    generatedScriptId: script.id,
+                    scriptSceneId: scene.id,
+                    assetKey: oppositeKey,
+                  },
+                });
+              }
+
+              const metadata = {
+                ...(resolved.metadata ?? {}),
+                width: resolved.width,
+                height: resolved.height,
+                durationSec: resolved.durationSec,
+                license: resolved.license,
+                attribution: resolved.attribution,
+                description,
+                descriptionHash,
+                providerAssetId: resolved.providerAssetId,
+                sceneNumber: scene.sceneNumber,
+                visualMode: "script-driven",
+              };
+
+              const saved = await database.generatedAsset.upsert({
+                where: {
+                  generatedScriptId_assetKey: {
+                    generatedScriptId: script.id,
+                    assetKey,
+                  },
+                },
+                create: {
+                  userId: payload.userId,
+                  projectId: script.projectId,
+                  generatedScriptId: script.id,
+                  scriptSceneId: scene.id,
+                  generationJobId: storedJob.id,
+                  assetKey,
+                  type: assetType,
+                  status: "READY",
+                  provider: resolved.provider,
+                  storageKey: stored.storageKey,
+                  mimeType: resolved.mimeType,
+                  sizeBytes: BigInt(stored.sizeBytes),
+                  metadata,
+                  errorMessage: null,
+                },
+                update: {
+                  generationJobId: storedJob.id,
+                  type: assetType,
+                  status: "READY",
+                  provider: resolved.provider,
+                  storageKey: stored.storageKey,
+                  mimeType: resolved.mimeType,
+                  sizeBytes: BigInt(stored.sizeBytes),
+                  metadata,
+                  errorMessage: null,
+                },
+              });
+              createdAssetIds.push(saved.id);
+              if (isVideoClip) videoClipCount += 1;
+              else imageCount += 1;
+            }
+          }
+        }
+      }
+
+      if (options.visualMode !== "ai-animation") {
+        await job.updateProgress(40);
+        await database.generationJob.update({
+          where: { id: storedJob.id },
+          data: { currentStage: "tts-audio", progress: 40 },
+        });
+        await prepareAudioAssets();
       }
 
       await job.updateProgress(75);
@@ -354,6 +766,7 @@ export function createMediaPrepareProcessor({
         scriptId: script.id,
         assetIds: createdAssetIds,
         imageCount,
+        videoClipCount,
         audioCount,
         subtitleAssetId,
       };
@@ -375,6 +788,7 @@ export function createMediaPrepareProcessor({
           generationJobId: storedJob.id,
           scriptId: script.id,
           imageCount,
+          videoClipCount,
           audioCount,
           subtitleAssetId,
         },

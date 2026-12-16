@@ -1,13 +1,21 @@
 import {
   MockMediaProvider,
   MockTTSProvider,
+  OpenverseMediaProvider,
   PexelsMediaProvider,
   PiperTTSProvider,
+  PixabayMediaProvider,
 } from "@shorts/ai-providers";
 import { createLocalAssetStorage } from "@shorts/shared/storage";
 import { workerConfig } from "../config/env.js";
 
 export function createConfiguredMediaProvider() {
+  if (workerConfig.mediaProvider === "openverse") {
+    return new OpenverseMediaProvider();
+  }
+  if (workerConfig.mediaProvider === "pixabay") {
+    return new PixabayMediaProvider({ apiKey: workerConfig.pixabayApiKey });
+  }
   if (workerConfig.mediaProvider === "pexels") {
     return new PexelsMediaProvider({ apiKey: workerConfig.pexelsApiKey });
   }

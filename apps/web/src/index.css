@@ -19,7 +19,6 @@
   --sky: #47307b url("./assets/twilight.webp") center/100% 100% no-repeat;
 }
 body {
-  min-width: 320px;
   margin: 0;
 }
 button,

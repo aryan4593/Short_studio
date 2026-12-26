@@ -6,9 +6,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-violet-500 text-white shadow-lg shadow-violet-950/30 hover:bg-violet-400",
-        secondary: "border border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]",
-        ghost: "text-zinc-400 hover:bg-white/[0.06] hover:text-white",
+        primary: "bg-violet-600 text-white shadow-sm hover:bg-violet-700",
+        secondary: "border border-zinc-200 bg-white text-zinc-800 hover:bg-violet-50",
+        ghost: "text-zinc-600 hover:bg-violet-50 hover:text-violet-700",
       },
       size: {
         default: "h-10 px-4",

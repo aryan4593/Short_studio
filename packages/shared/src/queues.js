@@ -4,6 +4,7 @@ export const SCRIPT_GENERATE_JOB = "scripts.generate";
 export const VISUAL_PLAN_JOB = "visuals.plan";
 export const MEDIA_PREPARE_JOB = "media.prepare";
 export const VIDEO_RENDER_JOB = "video.render";
+export const SHORT_GENERATE_JOB = "shorts.generate";
 
 export const GENERATION_JOB_DEFAULTS = {
   attempts: 4,

@@ -11,6 +11,16 @@ const projectListSelection = {
   status: true,
   createdAt: true,
   updatedAt: true,
+  generatedScripts: {
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: { id: true, title: true, totalDuration: true, status: true },
+  },
+  videos: {
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: { id: true, status: true, generatedScriptId: true, generationJobId: true },
+  },
   generationJobs: {
     orderBy: { createdAt: "desc" },
     take: 1,
@@ -32,7 +42,12 @@ export function listProjects(userId) {
   return prisma.project.findMany({
     where: { userId },
     orderBy: { updatedAt: "desc" },
-    select: projectListSelection,
+    select: {
+      ...projectListSelection,
+      generatedScripts: { ...projectListSelection.generatedScripts, where: { userId } },
+      videos: { ...projectListSelection.videos, where: { userId } },
+      generationJobs: { ...projectListSelection.generationJobs, where: { userId } },
+    },
   });
 }
 
@@ -165,6 +180,11 @@ export async function getOwnedGenerationJob(userId, generationJobId) {
       startedAt: true,
       finishedAt: true,
       project: { select: { id: true, title: true } },
+      videos: {
+        where: { userId },
+        select: { id: true, generatedScriptId: true, status: true, durationMs: true },
+      },
+      generatedScript: { select: { id: true, title: true } },
     },
   });
 }

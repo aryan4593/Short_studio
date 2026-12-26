@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { UserButton } from "@clerk/react";
+import { GenerateButton, StudioHeader } from "../components/studio.jsx";
+import { useGenerateShort, useAuthorizedObjectUrl } from "../hooks/useShort.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -18,7 +19,7 @@ import { Button } from "../components/ui/button.jsx";
 
 const activeStatuses = new Set(["QUEUED", "ACTIVE"]);
 const fieldClass =
-  "w-full rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3.5 py-3 text-sm text-zinc-100 outline-none transition focus:border-violet-400/50 focus:ring-2 focus:ring-violet-400/10 placeholder:text-zinc-700";
+  "w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-900 outline-none transition focus:border-violet-400/50 focus:ring-2 focus:ring-violet-400/10 placeholder:text-zinc-500";
 const selectClass = `${fieldClass} appearance-none`;
 
 function useAuthorizedRequest(getToken) {
@@ -31,55 +32,34 @@ function useAuthorizedRequest(getToken) {
   );
 }
 
-function PageFrame({ children, getToken, eyebrow = "SCRIPT STUDIO", title, subtitle }) {
+function PageFrame({ children, getToken, eyebrow = "Script studio", title, subtitle, action }) {
   return (
-    <div className="min-h-screen bg-[#090b10] text-zinc-100">
-      <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-white/[0.06] bg-[#090b10]/90 px-5 backdrop-blur-xl sm:px-8">
-        <Link to="/dashboard" className="flex items-center gap-3">
-          <div className="brand-mark">
-            <Clapperboard size={17} />
-          </div>
-          <span className="text-sm font-semibold tracking-tight">
-            shorts<span className="text-violet-400">.</span>studio
-          </span>
+    <>
+      <StudioHeader getToken={getToken} />
+      <main className="mx-auto max-w-5xl px-5 pb-16 pt-7 sm:px-8 sm:pt-10">
+        <Link to="/projects" className="text-link">
+          <ArrowLeft size={15} />
+          My projects
         </Link>
-        <div className="flex items-center gap-3">
-          <span className="hidden text-[10px] uppercase tracking-[0.14em] text-zinc-600 sm:inline">
-            {eyebrow}
-          </span>
-          {getToken && <UserButton />}
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl px-5 pb-14 pt-8 sm:px-8 sm:pt-10">
-        <Link
-          to="/dashboard"
-          className="inline-flex items-center gap-2 text-xs text-zinc-500 transition hover:text-zinc-200"
-        >
-          <ArrowLeft size={14} /> Back to projects
-        </Link>
-        <div className="mt-6">
-          <div className="eyebrow">
-            <span className="size-1.5 rounded-full bg-violet-400" /> {eyebrow}
+        <div className="editor-heading my-6">
+          <div>
+            <div className="eyebrow">{eyebrow}</div>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
+            {subtitle && <p className="mt-2 text-sm text-zinc-500">{subtitle}</p>}
           </div>
-          <h1 className="mt-3 text-2xl font-semibold tracking-[-0.04em] text-white sm:text-3xl">
-            {title}
-          </h1>
-          {subtitle && (
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-500">{subtitle}</p>
-          )}
+          {action}
         </div>
-        <div className="mt-7">{children}</div>
+        {children}
       </main>
-    </div>
+    </>
   );
 }
-
 function Field({ label, children, hint }) {
   return (
     <label className="block">
-      <span className="mb-2 block text-xs font-medium text-zinc-400">{label}</span>
+      <span className="mb-2 block text-xs font-medium text-zinc-600">{label}</span>
       {children}
-      {hint && <span className="mt-1.5 block text-[10px] text-zinc-600">{hint}</span>}
+      {hint && <span className="mt-1.5 block text-xs text-zinc-600">{hint}</span>}
     </label>
   );
 }
@@ -88,7 +68,7 @@ function ErrorMessage({ children }) {
   return children ? (
     <div
       role="alert"
-      className="rounded-xl border border-rose-400/15 bg-rose-400/[0.06] px-4 py-3 text-xs leading-relaxed text-rose-200"
+      className="rounded-xl border border-rose-400/15 bg-rose-400/[0.06] px-4 py-3 text-xs leading-relaxed text-rose-700"
     >
       {children}
     </div>
@@ -99,10 +79,10 @@ function JobProgress({ job, error }) {
   if (!job && !error) return null;
   const progress = Math.max(0, Math.min(100, job?.progress ?? 0));
   return (
-    <section className="rounded-2xl border border-white/[0.07] bg-[#101219] p-5" aria-live="polite">
+    <section className="rounded-2xl border border-zinc-200 bg-white p-5" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
+          <h2 className="text-sm font-semibold text-zinc-900">
             {job?.status === "COMPLETED"
               ? "Script ready"
               : job?.status === "FAILED" || error
@@ -114,12 +94,12 @@ function JobProgress({ job, error }) {
           </p>
         </div>
         {job && (
-          <span className="rounded-full border border-violet-400/20 bg-violet-400/[0.08] px-2.5 py-1 text-[10px] text-violet-200">
+          <span className="rounded-full border border-violet-400/20 bg-violet-400/[0.08] px-2.5 py-1 text-xs text-violet-700">
             {job.status.toLowerCase()}
           </span>
         )}
       </div>
-      <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+      <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-zinc-100">
         <div
           className={`h-full rounded-full transition-all ${job?.status === "FAILED" ? "bg-rose-400" : "bg-violet-400"}`}
           style={{ width: `${progress}%` }}
@@ -167,11 +147,11 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
   const byScene = new Map(compositions.map((item) => [item.scriptSceneId, item]));
   const active = compositions.some((item) => ["QUEUED", "GENERATING"].includes(item.status));
   return (
-    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+    <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Visual compositions</h2>
-          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+          <h2 className="text-sm font-semibold text-zinc-900">Visual compositions</h2>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500">
             Plan reusable visual elements for each scene. This creates structured composition data;
             it does not render animation or fetch media.
           </p>
@@ -179,7 +159,7 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Visual style"
-            className="rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3 py-2 text-xs text-zinc-200"
+            className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-800"
             value={visualStyleId}
             onChange={(event) => setVisualStyleId(event.target.value)}
             disabled={active}
@@ -211,7 +191,7 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
           generateMutation.error?.message}
       </ErrorMessage>
       {templatesQuery.data?.templates?.length > 0 && (
-        <p className="text-[10px] text-zinc-600">
+        <p className="text-xs text-zinc-600">
           {templatesQuery.data.templates.length} templates ·{" "}
           {templatesQuery.data.categories.join(" · ")}
         </p>
@@ -221,23 +201,20 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
           const record = byScene.get(scene.id);
           const composition = record?.composition;
           return (
-            <article
-              key={scene.id}
-              className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4"
-            >
+            <article key={scene.id} className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-xs font-semibold text-violet-200">
+                  <h3 className="text-xs font-semibold text-violet-700">
                     Scene {scene.sceneNumber}
                   </h3>
-                  <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[9px] uppercase tracking-wide text-zinc-500">
+                  <span className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] uppercase tracking-wide text-zinc-500">
                     {record?.status?.toLowerCase() ?? "not planned"}
                   </span>
                 </div>
                 {record && (
                   <Button
                     type="button"
-                    className="h-8 px-3 text-[10px]"
+                    className="h-8 px-3 text-xs"
                     disabled={active || regenerateMutation.isPending}
                     onClick={() => regenerateMutation.mutate(scene.id)}
                   >
@@ -251,17 +228,17 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
                 )}
               </div>
               {record?.generationError && (
-                <p role="alert" className="mt-3 text-xs text-rose-300">
+                <p role="alert" className="mt-3 text-xs text-rose-700">
                   {record.generationError}
                 </p>
               )}
               {composition && (
                 <>
-                  <div className="mt-3 text-[11px] text-zinc-400">
-                    <strong className="text-zinc-200">{composition.templateId}</strong>
+                  <div className="mt-3 text-xs text-zinc-600">
+                    <strong className="text-zinc-800">{composition.templateId}</strong>
                     <span className="ml-2">{composition.selectionRationale}</span>
                   </div>
-                  <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-white/[0.05] bg-black/20 p-3 text-[10px] leading-relaxed text-zinc-400">
+                  <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-zinc-200 bg-black/20 p-3 text-xs leading-relaxed text-zinc-600">
                     <code>{JSON.stringify(composition, null, 2)}</code>
                   </pre>
                 </>
@@ -274,48 +251,19 @@ function VisualPlannerPanel({ request, scriptId, scenes }) {
   );
 }
 
-function useAuthorizedObjectUrl(path, getToken) {
-  const [url, setUrl] = useState(null);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    if (!path) return undefined;
-    let active = true;
-    let createdUrl = null;
-    setError(null);
-    (async () => {
-      try {
-        const token = getToken ? await getToken() : undefined;
-        const blob = await fetchAuthorizedAssetBlob(path, { token });
-        if (!active) return;
-        createdUrl = URL.createObjectURL(blob);
-        setUrl(createdUrl);
-      } catch (err) {
-        if (active) setError(err?.message ?? "Could not load asset.");
-      }
-    })();
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
-  }, [path, getToken]);
-
-  return { url, error };
-}
-
 function AuthorizedAudioPlayer({ path, getToken }) {
   const { url, error } = useAuthorizedObjectUrl(path, getToken);
-  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
-  if (!url) return <p className="text-[11px] text-zinc-500">Loading audio preview…</p>;
+  if (error) return <p className="text-xs text-rose-700">{error}</p>;
+  if (!url) return <p className="text-xs text-zinc-500">Loading audio preview…</p>;
   return <audio controls src={url} className="mt-2 h-9 w-full" />;
 }
 
 function AuthorizedImagePreview({ path, alt, getToken }) {
   const { url, error } = useAuthorizedObjectUrl(path, getToken);
-  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
+  if (error) return <p className="text-xs text-rose-700">{error}</p>;
   if (!url)
     return (
-      <div className="flex h-32 items-center justify-center rounded-lg bg-black/20 text-[11px] text-zinc-500">
+      <div className="flex h-32 items-center justify-center rounded-lg bg-black/20 text-xs text-zinc-500">
         Loading preview…
       </div>
     );
@@ -323,17 +271,17 @@ function AuthorizedImagePreview({ path, alt, getToken }) {
     <img
       src={url}
       alt={alt}
-      className="h-44 w-full rounded-lg border border-white/[0.06] object-cover"
+      className="h-44 w-full rounded-lg border border-zinc-200 object-cover"
     />
   );
 }
 
 function AuthorizedClipPreview({ path, getToken }) {
   const { url, error } = useAuthorizedObjectUrl(path, getToken);
-  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
+  if (error) return <p className="text-xs text-rose-700">{error}</p>;
   if (!url)
     return (
-      <div className="flex h-44 items-center justify-center rounded-lg bg-black/20 text-[11px] text-zinc-500">
+      <div className="flex h-44 items-center justify-center rounded-lg bg-black/20 text-xs text-zinc-500">
         Loading clip preview…
       </div>
     );
@@ -343,7 +291,7 @@ function AuthorizedClipPreview({ path, getToken }) {
       muted
       playsInline
       src={url}
-      className="h-56 w-full rounded-lg border border-white/[0.06] bg-black object-cover"
+      className="h-56 w-full rounded-lg border border-zinc-200 bg-black object-cover"
     />
   );
 }
@@ -377,10 +325,10 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
   });
 
   useEffect(() => {
-    if (jobQuery.data?.status === "COMPLETED") {
+    if (["COMPLETED", "FAILED"].includes(jobQuery.data?.status)) {
       queryClient.invalidateQueries({ queryKey: ["script-media", scriptId] });
       queryClient.invalidateQueries({ queryKey: ["visual-compositions", scriptId] });
-      setActiveJobId(null);
+      if (jobQuery.data.status === "COMPLETED") setActiveJobId(null);
     }
   }, [jobQuery.data?.status, queryClient, scriptId]);
 
@@ -422,15 +370,17 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
     (item) => item.provider === "mock-media",
   );
   const isBusy =
-    prepareMutation.isPending || activeStatuses.has(jobQuery.data?.status) || Boolean(activeJobId);
+    prepareMutation.isPending ||
+    activeStatuses.has(jobQuery.data?.status) ||
+    (Boolean(activeJobId) && jobQuery.isLoading);
   const sceneById = new Map(scenes.map((scene) => [scene.id, scene]));
 
   return (
-    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+    <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Media, voiceover & subtitles</h2>
-          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+          <h2 className="text-sm font-semibold text-zinc-900">Media, voiceover & subtitles</h2>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500">
             Generate custom animated visual explanations directly from your script (or pull stock
             photos/clips), synthesize voiceovers, and build timed VTT/SRT subtitles.
           </p>
@@ -450,10 +400,10 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-[11px] text-zinc-400">
+        <label className="block text-xs text-zinc-600">
           <span className="mb-1.5 block">Visual sourcing mode</span>
           <select
-            className="w-full rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3 py-2 text-xs text-zinc-200"
+            className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-800"
             value={options.visualMode}
             disabled={isBusy}
             onChange={(event) =>
@@ -468,10 +418,10 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
           </select>
         </label>
         {options.visualMode === "script-driven" && (
-          <label className="block text-[11px] text-zinc-400">
+          <label className="block text-xs text-zinc-600">
             <span className="mb-1.5 block">Clip preference</span>
             <select
-              className="w-full rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3 py-2 text-xs text-zinc-200"
+              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-800"
               value={options.mediaPreference}
               disabled={isBusy || !options.generateImages}
               onChange={(event) =>
@@ -485,7 +435,7 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
+      <div className="flex flex-wrap gap-4 text-xs text-zinc-700">
         {[
           ["generateImages", "Scene visuals (clips / images)"],
           ["generateAudio", "Voiceover audio (TTS)"],
@@ -507,7 +457,7 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
       </div>
 
       {usesMockMedia && (
-        <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-[11px] leading-relaxed text-amber-200">
+        <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-700">
           Mock placeholder visuals were generated because <code>MEDIA_PROVIDER</code> is set to{" "}
           <code>mock</code>. Set <code>MEDIA_PROVIDER=openverse</code> (no API key required) or
           configure <code>pixabay</code> / <code>pexels</code> in <code>.env</code>, restart the
@@ -523,7 +473,7 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
 
       {audioAssets.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-zinc-200">
+          <h3 className="text-xs font-semibold text-zinc-800">
             Voiceover tracks ({audioAssets.length})
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -532,19 +482,19 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
               return (
                 <article
                   key={asset.id}
-                  className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-3.5"
+                  className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-violet-200">
+                    <span className="font-medium text-violet-700">
                       Scene {scene?.sceneNumber ?? asset.metadata?.sceneNumber ?? "?"}
                     </span>
-                    <span className="text-[10px] text-zinc-500">
+                    <span className="text-xs text-zinc-500">
                       {asset.provider} ·{" "}
                       {asset.metadata?.durationMs ? formatMsShort(asset.metadata.durationMs) : "—"}
                     </span>
                   </div>
                   {asset.metadata?.isMock && (
-                    <p className="mt-1 text-[10px] text-amber-200/80">
+                    <p className="mt-1 text-xs text-amber-700/80">
                       Mock TTS test audio (configure Piper for neural voice).
                     </p>
                   )}
@@ -560,13 +510,13 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
       )}
 
       {subtitleAsset && (
-        <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4">
+        <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-xs font-semibold text-zinc-200">
+              <h3 className="text-xs font-semibold text-zinc-800">
                 Subtitles ({subtitleAsset.metadata?.cueCount ?? 0} cues)
               </h3>
-              <p className="mt-0.5 text-[10px] text-zinc-500">
+              <p className="mt-0.5 text-xs text-zinc-500">
                 Total duration{" "}
                 {subtitleAsset.metadata?.totalDurationMs
                   ? formatMsShort(subtitleAsset.metadata.totalDurationMs)
@@ -576,27 +526,27 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
             <div className="flex gap-2">
               <Button
                 type="button"
-                className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                className="h-8 border border-zinc-200 bg-zinc-100 px-3 text-xs text-zinc-800 hover:bg-zinc-100"
                 onClick={() => downloadSubtitle(subtitleAsset.id, "vtt")}
               >
                 Download .vtt
               </Button>
               <Button
                 type="button"
-                className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                className="h-8 border border-zinc-200 bg-zinc-100 px-3 text-xs text-zinc-800 hover:bg-zinc-100"
                 onClick={() => downloadSubtitle(subtitleAsset.id, "srt")}
               >
                 Download .srt
               </Button>
             </div>
           </div>
-          <div className="max-h-48 space-y-1 overflow-auto rounded-lg border border-white/[0.05] bg-black/20 p-3 text-[11px]">
+          <div className="max-h-48 space-y-1 overflow-auto rounded-lg border border-zinc-200 bg-black/20 p-3 text-xs">
             {(subtitleAsset.metadata?.cues ?? []).map((cue) => (
               <div key={cue.index} className="flex gap-3">
-                <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                <span className="shrink-0 font-mono text-xs text-zinc-500">
                   {formatMsShort(cue.startMs)}–{formatMsShort(cue.endMs)}
                 </span>
-                <span className="text-zinc-200">{cue.text}</span>
+                <span className="text-zinc-800">{cue.text}</span>
               </div>
             ))}
           </div>
@@ -605,25 +555,25 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
 
       {videoClipAssets.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-zinc-200">
+          <h3 className="text-xs font-semibold text-zinc-800">
             Scene video clips ({videoClipAssets.length})
           </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {videoClipAssets.map((asset) => (
               <article
                 key={asset.id}
-                className="space-y-2 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-3"
+                className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
               >
                 <AuthorizedClipPreview
                   path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
                   getToken={getToken}
                 />
-                <div className="text-[11px] text-zinc-300">
+                <div className="text-xs text-zinc-700">
                   Scene {asset.metadata?.sceneNumber ?? "?"} · {asset.provider}
                   {asset.metadata?.durationSec ? ` · ${asset.metadata.durationSec}s` : ""}
                 </div>
                 {asset.metadata?.attribution && (
-                  <p className="truncate text-[10px] text-zinc-500">{asset.metadata.attribution}</p>
+                  <p className="truncate text-xs text-zinc-500">{asset.metadata.attribution}</p>
                 )}
               </article>
             ))}
@@ -633,25 +583,25 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
 
       {imageAssets.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-zinc-200">
+          <h3 className="text-xs font-semibold text-zinc-800">
             Resolved image assets ({imageAssets.length})
           </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {imageAssets.map((asset) => (
               <article
                 key={asset.id}
-                className="space-y-2 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-3"
+                className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
               >
                 <AuthorizedImagePreview
                   path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
                   alt={asset.metadata?.description ?? "Scene asset"}
                   getToken={getToken}
                 />
-                <div className="text-[11px] text-zinc-300">
+                <div className="text-xs text-zinc-700">
                   Scene {asset.metadata?.sceneNumber ?? "?"} · {asset.provider}
                 </div>
                 {asset.metadata?.attribution && (
-                  <p className="truncate text-[10px] text-zinc-500">{asset.metadata.attribution}</p>
+                  <p className="truncate text-xs text-zinc-500">{asset.metadata.attribution}</p>
                 )}
               </article>
             ))}
@@ -684,9 +634,9 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
   });
 
   useEffect(() => {
-    if (jobQuery.data?.status === "COMPLETED") {
+    if (["COMPLETED", "FAILED"].includes(jobQuery.data?.status)) {
       queryClient.invalidateQueries({ queryKey: ["script-videos", scriptId] });
-      setActiveJobId(null);
+      if (jobQuery.data.status === "COMPLETED") setActiveJobId(null);
     }
   }, [jobQuery.data?.status, queryClient, scriptId]);
 
@@ -721,14 +671,16 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
 
   const videos = videosQuery.data?.videos ?? [];
   const isBusy =
-    renderMutation.isPending || activeStatuses.has(jobQuery.data?.status) || Boolean(activeJobId);
+    renderMutation.isPending ||
+    activeStatuses.has(jobQuery.data?.status) ||
+    (Boolean(activeJobId) && jobQuery.isLoading);
 
   return (
-    <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
+    <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Rendered video (1080×1920)</h2>
-          <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-zinc-500">
+          <h2 className="text-sm font-semibold text-zinc-900">Rendered video (1080×1920)</h2>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500">
             Compose scenes, voiceover audio, and subtitles into a vertical 30 FPS H.264/AAC MP4 with
             FFmpeg quality verification.
           </p>
@@ -748,11 +700,11 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
-        <label className="flex items-center gap-2 text-[11px] text-zinc-400">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-700">
+        <label className="flex items-center gap-2 text-xs text-zinc-600">
           <span>Style</span>
           <select
-            className="rounded-xl border border-white/[0.08] bg-[#0b0d13] px-3 py-1.5 text-xs text-zinc-200"
+            className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-800"
             value={options.renderMode}
             disabled={isBusy}
             onChange={(event) =>
@@ -794,26 +746,24 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
           {videos.map((video) => (
             <article
               key={video.id}
-              className="space-y-3 rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4"
+              className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="font-semibold text-violet-200">
+                  <span className="font-semibold text-violet-700">
                     {video.width ?? 1080}×{video.height ?? 1920} · {video.frameRate ?? 30} fps
                   </span>
-                  <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[9px] uppercase tracking-wide text-zinc-400">
+                  <span className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] uppercase tracking-wide text-zinc-600">
                     {video.status.toLowerCase()}
                   </span>
                   {video.durationMs && (
-                    <span className="text-[10px] text-zinc-500">
-                      {formatMsShort(video.durationMs)}
-                    </span>
+                    <span className="text-xs text-zinc-500">{formatMsShort(video.durationMs)}</span>
                   )}
                 </div>
                 {video.status === "COMPLETED" && (
                   <Button
                     type="button"
-                    className="h-8 border border-white/[0.08] bg-white/[0.03] px-3 text-[10px] text-zinc-200 hover:bg-white/[0.07]"
+                    className="h-8 border border-zinc-200 bg-zinc-100 px-3 text-xs text-zinc-800 hover:bg-zinc-100"
                     onClick={() => downloadVideo(video.id)}
                   >
                     Download .mp4
@@ -821,7 +771,7 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
                 )}
               </div>
               {video.errorMessage && (
-                <p role="alert" className="text-xs text-rose-300">
+                <p role="alert" className="text-xs text-rose-700">
                   {video.errorMessage}
                 </p>
               )}
@@ -841,13 +791,13 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
 
 function AuthorizedVideoPlayer({ path, getToken }) {
   const { url, error } = useAuthorizedObjectUrl(path, getToken);
-  if (error) return <p className="text-[11px] text-rose-300">{error}</p>;
-  if (!url) return <p className="text-[11px] text-zinc-500">Loading video preview…</p>;
+  if (error) return <p className="text-xs text-rose-700">{error}</p>;
+  if (!url) return <p className="text-xs text-zinc-500">Loading video preview…</p>;
   return (
     <video
       controls
       src={url}
-      className="mx-auto max-h-[520px] w-full max-w-[300px] rounded-xl border border-white/[0.08] bg-black"
+      className="mx-auto max-h-[520px] w-full max-w-[300px] rounded-xl border border-zinc-200 bg-black"
     />
   );
 }
@@ -930,16 +880,16 @@ export function ScriptGenerationPage({ getToken }) {
       getToken={getToken}
       eyebrow={projectQuery.data.title}
       title="Create a script"
-      subtitle="Choose the pacing and voice for your Short. The worker will generate and validate a draft before it appears in your script history."
+      subtitle="Choose the pacing and tone for your Short. You can edit the draft before creating a video."
     >
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-100 px-4 py-3">
         <div className="min-w-0">
-          <div className="text-xs font-medium text-zinc-300">{projectQuery.data.title}</div>
-          <div className="mt-1 truncate text-[10px] text-zinc-600">{projectQuery.data.prompt}</div>
+          <div className="text-xs font-medium text-zinc-700">{projectQuery.data.title}</div>
+          <div className="mt-1 truncate text-xs text-zinc-600">{projectQuery.data.prompt}</div>
         </div>
         <Link
           to={`/projects/${projectId}/scripts`}
-          className="shrink-0 text-xs text-violet-300 hover:text-violet-200"
+          className="shrink-0 text-xs text-violet-700 hover:text-violet-700"
         >
           Script history →
         </Link>
@@ -951,7 +901,7 @@ export function ScriptGenerationPage({ getToken }) {
             event.preventDefault();
             generateMutation.mutate();
           }}
-          className="space-y-5 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6"
+          className="space-y-5 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6"
         >
           <Field label="Topic or prompt">
             <textarea
@@ -1049,7 +999,7 @@ export function ScriptGenerationPage({ getToken }) {
               </select>
             </Field>
           </div>
-          <div className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4">
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
             <label className="flex cursor-pointer items-start gap-3">
               <input
                 className="mt-0.5 accent-violet-400"
@@ -1058,10 +1008,10 @@ export function ScriptGenerationPage({ getToken }) {
                 onChange={(event) => changeConfig("includeCallToAction", event.target.checked)}
               />
               <span>
-                <span className="block text-xs font-medium text-zinc-300">
+                <span className="block text-xs font-medium text-zinc-700">
                   Include a call to action
                 </span>
-                <span className="mt-1 block text-[10px] text-zinc-600">
+                <span className="mt-1 block text-xs text-zinc-600">
                   Ask viewers to follow, comment, or watch another video.
                 </span>
               </span>
@@ -1094,10 +1044,10 @@ export function ScriptGenerationPage({ getToken }) {
 
         <aside className="space-y-4">
           <div className="rounded-2xl border border-violet-400/10 bg-violet-400/[0.04] p-5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-violet-400/10 text-violet-200">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-violet-400/10 text-violet-700">
               <Clock3 size={16} />
             </div>
-            <h2 className="mt-4 text-sm font-semibold text-zinc-200">Validated before review</h2>
+            <h2 className="mt-4 text-sm font-semibold text-zinc-800">Validated before review</h2>
             <p className="mt-2 text-xs leading-relaxed text-zinc-500">
               The worker checks scene timing, approximate voiceover duration, required content, and
               output structure. One correction attempt is allowed.
@@ -1108,12 +1058,12 @@ export function ScriptGenerationPage({ getToken }) {
             <Button
               type="button"
               onClick={() => setSearchParams({})}
-              className="w-full border border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07]"
+              className="w-full border border-zinc-200 bg-zinc-100 text-zinc-800 hover:bg-zinc-100"
             >
               <Plus size={14} /> Try again
             </Button>
           )}
-          <p className="px-1 text-[10px] leading-relaxed text-zinc-700">
+          <p className="px-1 text-xs leading-relaxed text-zinc-500">
             No external research is performed. Review factual statements before publishing.
           </p>
         </aside>
@@ -1130,7 +1080,7 @@ export function ProjectScriptsPage({ getToken }) {
     queryFn: async () => (await request(`/api/scripts/project/${projectId}`)).scripts,
   });
   const projectQuery = useQuery({
-    queryKey: ["projects"],
+    queryKey: ["project", projectId],
     queryFn: async () =>
       (await request("/api/projects")).projects.find((item) => item.id === projectId) ?? null,
   });
@@ -1152,7 +1102,7 @@ export function ProjectScriptsPage({ getToken }) {
         </Link>
       </div>
       {query.isLoading ? (
-        <div className="rounded-2xl border border-white/[0.06] bg-[#101219] p-6 text-sm text-zinc-500">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-500">
           Loading scripts…
         </div>
       ) : query.isError ? (
@@ -1163,22 +1113,22 @@ export function ProjectScriptsPage({ getToken }) {
             <Link
               key={script.id}
               to={`/scripts/${script.id}`}
-              className="block rounded-2xl border border-white/[0.07] bg-[#101219] p-5 transition hover:border-violet-400/20"
+              className="block rounded-2xl border border-zinc-200 bg-white p-5 transition hover:border-violet-400/20"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-zinc-100">{script.title}</h2>
+                  <h2 className="truncate text-sm font-semibold text-zinc-900">{script.title}</h2>
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-zinc-500">
                     {script.hook}
                   </p>
                 </div>
                 <span
-                  className={`rounded-full border px-2.5 py-1 text-[10px] ${script.status === "APPROVED" ? "border-emerald-400/15 bg-emerald-400/[0.06] text-emerald-300" : "border-amber-300/15 bg-amber-300/[0.06] text-amber-200"}`}
+                  className={`rounded-full border px-2.5 py-1 text-xs ${script.status === "APPROVED" ? "border-emerald-400/15 bg-emerald-400/[0.06] text-emerald-700" : "border-amber-300/15 bg-amber-300/[0.06] text-amber-700"}`}
                 >
                   {script.status.toLowerCase()}
                 </span>
               </div>
-              <div className="mt-4 flex flex-wrap gap-3 text-[10px] text-zinc-600">
+              <div className="mt-4 flex flex-wrap gap-3 text-xs text-zinc-600">
                 <span>{script.totalDuration}s</span>
                 <span>{script.scenes.length} scenes</span>
                 <span>
@@ -1190,11 +1140,11 @@ export function ProjectScriptsPage({ getToken }) {
           ))}
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#101219] px-6 py-12 text-center">
-          <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-violet-400/[0.07] text-violet-300">
+        <div className="rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-12 text-center">
+          <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-violet-400/[0.07] text-violet-700">
             <Sparkles size={18} />
           </div>
-          <h2 className="mt-4 text-sm font-semibold text-zinc-200">No scripts yet</h2>
+          <h2 className="mt-4 text-sm font-semibold text-zinc-800">No scripts yet</h2>
           <p className="mt-2 text-xs text-zinc-600">
             Generate a draft for this project to see it here.
           </p>
@@ -1245,6 +1195,20 @@ export function ScriptEditorPage({ getToken }) {
     });
   }, [query.data]);
 
+  const videoQuery = useQuery({
+    queryKey: ["script-videos", scriptId],
+    queryFn: () => request("/api/scripts/" + scriptId + "/videos"),
+    refetchOnMount: "always",
+    refetchInterval: (q) =>
+      q.state.data?.videos.some((v) => activeStatuses.has(v.status)) ? 2000 : false,
+  });
+  const videos = videoQuery.data?.videos ?? [];
+  const inProgress = videos.find((v) => activeStatuses.has(v.status));
+  const dirty = Boolean(
+    draft &&
+    query.data &&
+    JSON.stringify(editableFields(draft)) !== JSON.stringify(editableFields(query.data)),
+  );
   const saveMutation = useMutation({
     mutationFn: async () =>
       request(`/api/scripts/${scriptId}`, { method: "PATCH", body: editableFields(draft) }),
@@ -1255,7 +1219,8 @@ export function ScriptEditorPage({ getToken }) {
   });
   const approveMutation = useMutation({
     mutationFn: async () => {
-      await request(`/api/scripts/${scriptId}`, { method: "PATCH", body: editableFields(draft) });
+      if (dirty)
+        await request(`/api/scripts/${scriptId}`, { method: "PATCH", body: editableFields(draft) });
       return request(`/api/scripts/${scriptId}/approve`, { method: "POST" });
     },
     onSuccess: async ({ script }) => {
@@ -1273,19 +1238,33 @@ export function ScriptEditorPage({ getToken }) {
       navigate(`/projects/${query.data.projectId}/scripts/new?jobId=${job.id}`),
   });
 
+  const generate = useGenerateShort(getToken, async () => {
+    if (dirty && draft.status === "DRAFT") await saveMutation.mutateAsync();
+  });
+  const busy =
+    Boolean(inProgress) ||
+    generate.isPending ||
+    saveMutation.isPending ||
+    approveMutation.isPending ||
+    regenerateMutation.isPending;
   function change(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
   }
 
   function changeScene(index, field, value) {
-    setDraft((current) => ({
-      ...current,
-      scenes: current.scenes.map((scene, sceneIndex) =>
-        sceneIndex === index
-          ? { ...scene, [field]: field === "duration" ? Number(value) : value }
-          : scene,
-      ),
-    }));
+    setDraft((current) => {
+      const scenes = current.scenes.map((scene, i) =>
+        i === index ? { ...scene, [field]: field === "duration" ? Number(value) : value } : scene,
+      );
+      return {
+        ...current,
+        scenes,
+        narration:
+          field === "narration"
+            ? scenes.map((s) => s.narration.trim()).join(" ")
+            : current.narration,
+      };
+    });
   }
 
   if (query.isError)
@@ -1301,277 +1280,269 @@ export function ScriptEditorPage({ getToken }) {
       </PageFrame>
     );
 
-  const locked = draft.status === "APPROVED";
+  const approved = draft.status === "APPROVED";
+  const locked = approved || busy;
+  const total = draft.scenes.reduce((sum, scene) => sum + scene.duration, 0);
   return (
     <PageFrame
       getToken={getToken}
-      eyebrow="SCRIPT EDITOR"
+      eyebrow={approved ? "APPROVED SCRIPT" : "SCRIPT DRAFT"}
       title={draft.title}
-      subtitle={`${draft.totalDuration} seconds · ${draft.scenes.length} scenes · ${query.data.provider} / ${query.data.modelName}`}
+      subtitle={
+        draft.totalDuration + " seconds · " + draft.scenes.length + " scenes · " + draft.language
+      }
+      action={
+        inProgress ? (
+          <Link to={"/create/" + inProgress.generationJobId} className="generate-btn">
+            View progress
+          </Link>
+        ) : (
+          <GenerateButton
+            disabled={busy}
+            pending={generate.isPending}
+            onClick={() => generate.mutate({ scriptId })}
+          />
+        )
+      }
     >
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span
-            className={`rounded-full border px-2.5 py-1 text-[10px] ${locked ? "border-emerald-400/15 bg-emerald-400/[0.06] text-emerald-300" : "border-amber-300/15 bg-amber-300/[0.06] text-amber-200"}`}
-          >
-            {draft.status.toLowerCase()}
-          </span>
-          <span className="text-[10px] text-zinc-600">
-            Saved {new Date(query.data.updatedAt).toLocaleString()}
-          </span>
-        </div>
-        <Link
-          to={`/projects/${query.data.projectId}/scripts`}
-          className="text-xs text-violet-300 hover:text-violet-200"
-        >
-          All project scripts →
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm text-zinc-500">
+          {dirty
+            ? "Your edits will be saved when you generate a video."
+            : approved
+              ? "This approved script is read-only."
+              : "You can edit the narration below or generate a video now."}
+        </span>
+        <Link to={"/projects/" + query.data.projectId + "/scripts"} className="text-link">
+          Script history
         </Link>
       </div>
-      {query.data.provider === "mock" && (
-        <div className="mb-4 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-4 py-3 text-xs text-amber-100">
-          Test output only: this script is mock data, not factual research or production content.
-        </div>
-      )}
       <div className="space-y-5">
-        <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-100">Script details</h2>
-            <span className="text-[10px] text-zinc-600">
-              {locked ? "Approved scripts are locked" : "Draft can be edited"}
-            </span>
-          </div>
-          <Field label="Video title">
-            <input
-              className={fieldClass}
-              disabled={locked}
-              maxLength={120}
-              value={draft.title}
-              onChange={(event) => change("title", event.target.value)}
-            />
-          </Field>
-          <Field label="Opening hook">
-            <textarea
-              className={`${fieldClass} resize-y`}
-              disabled={locked}
-              rows={2}
-              maxLength={400}
-              value={draft.hook}
-              onChange={(event) => change("hook", event.target.value)}
-            />
-          </Field>
-          <Field label="Complete narration">
-            <textarea
-              className={`${fieldClass} resize-y leading-relaxed`}
-              disabled={locked}
-              rows={8}
-              maxLength={8_000}
-              value={draft.narration}
-              onChange={(event) => change("narration", event.target.value)}
-            />
-            <span className="mt-1 block text-right text-[10px] text-zinc-700">
-              {draft.narration.trim().split(/\s+/).filter(Boolean).length} words
-            </span>
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Call to action">
-              <input
-                className={fieldClass}
-                disabled={locked}
-                maxLength={300}
-                value={draft.callToAction}
-                onChange={(event) => change("callToAction", event.target.value)}
-              />
-            </Field>
-            <Field label="Language">
-              <input
-                className={fieldClass}
-                disabled={locked}
-                maxLength={60}
-                value={draft.language}
-                onChange={(event) => change("language", event.target.value)}
-              />
-            </Field>
-          </div>
-          <Field label="YouTube description">
-            <textarea
-              className={`${fieldClass} resize-y`}
-              disabled={locked}
-              rows={3}
-              maxLength={2_000}
-              value={draft.description}
-              onChange={(event) => change("description", event.target.value)}
-            />
-          </Field>
-          <Field label="Hashtags" hint="Separate hashtags with spaces.">
-            <input
-              className={fieldClass}
-              disabled={locked}
-              value={draft.hashtags.join(" ")}
-              onChange={(event) =>
-                change("hashtags", event.target.value.split(/\s+/).filter(Boolean))
-              }
-            />
-          </Field>
-        </section>
-
-        <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#101219] p-5 sm:p-6">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Scene breakdown</h2>
-            <p className="mt-1 text-[11px] text-zinc-600">
-              Scene timings must add up to {draft.configuration.targetDuration} seconds.
-            </p>
-          </div>
-          {draft.scenes.map((scene, index) => (
-            <article
-              key={scene.sceneNumber}
-              className="rounded-xl border border-white/[0.06] bg-[#0b0d13] p-4"
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-violet-200">Scene {scene.sceneNumber}</h3>
-                <Field label="Duration (seconds)">
-                  <input
-                    type="number"
-                    min="1"
-                    max="60"
-                    disabled={locked}
-                    className={`${fieldClass} w-28`}
-                    value={scene.duration}
-                    onChange={(event) => changeScene(index, "duration", event.target.value)}
-                  />
-                </Field>
-              </div>
-              <div className="space-y-3">
-                <Field label="Narration">
-                  <textarea
-                    className={`${fieldClass} resize-y`}
-                    disabled={locked}
-                    rows={3}
-                    maxLength={1_200}
-                    value={scene.narration}
-                    onChange={(event) => changeScene(index, "narration", event.target.value)}
-                  />
-                </Field>
-                <Field label="Visual description">
-                  <textarea
-                    className={`${fieldClass} resize-y`}
-                    disabled={locked}
-                    rows={2}
-                    maxLength={500}
-                    value={scene.visualDescription}
-                    onChange={(event) =>
-                      changeScene(index, "visualDescription", event.target.value)
-                    }
-                  />
-                </Field>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Mood">
-                    <input
-                      className={fieldClass}
-                      disabled={locked}
-                      maxLength={60}
-                      value={scene.mood}
-                      onChange={(event) => changeScene(index, "mood", event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Transition">
-                    <input
-                      className={fieldClass}
-                      disabled={locked}
-                      maxLength={60}
-                      value={scene.transition}
-                      onChange={(event) => changeScene(index, "transition", event.target.value)}
-                    />
-                  </Field>
-                </div>
-              </div>
-            </article>
-          ))}
-          <div className="flex items-center justify-between rounded-xl border border-white/[0.05] px-4 py-3 text-xs">
-            <span className="text-zinc-500">Scene duration total</span>
-            <strong
-              className={
-                draft.scenes.reduce((sum, scene) => sum + Number(scene.duration), 0) ===
-                draft.configuration.targetDuration
-                  ? "text-emerald-300"
-                  : "text-rose-300"
-              }
-            >
-              {draft.scenes.reduce((sum, scene) => sum + Number(scene.duration), 0)} /{" "}
-              {draft.configuration.targetDuration}s
-            </strong>
-          </div>
-        </section>
-
-        {locked && (
-          <MediaAssetsPanel
-            request={request}
-            getToken={getToken}
-            scriptId={scriptId}
-            scenes={query.data.scenes}
-          />
-        )}
-        {locked && <VideoRenderPanel request={request} getToken={getToken} scriptId={scriptId} />}
-        {locked && (
-          <details className="rounded-2xl border border-white/[0.07] bg-[#101219] p-4">
-            <summary className="cursor-pointer text-xs font-medium text-zinc-400 hover:text-zinc-200">
-              Optional: Structured template visual compositions (not needed for script-driven
-              videos)
-            </summary>
-            <div className="mt-4">
-              <VisualPlannerPanel
-                request={request}
-                scriptId={scriptId}
-                scenes={query.data.scenes}
-              />
-            </div>
-          </details>
-        )}
-
         <ErrorMessage>
-          {saveMutation.error?.message ??
+          {generate.error?.message ??
+            saveMutation.error?.message ??
             approveMutation.error?.message ??
             regenerateMutation.error?.message}
         </ErrorMessage>
-        <div className="flex flex-wrap gap-3">
-          {!locked && (
-            <Button
-              type="button"
-              disabled={saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
-              className="h-10"
+        {query.data.provider === "mock" && (
+          <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            This is a test script. Check all facts before sharing.
+          </p>
+        )}
+        {videos.some((v) => v.status === "COMPLETED") && (
+          <details className="editor-card">
+            <summary>Previous videos</summary>
+            {videos
+              .filter((v) => v.status === "COMPLETED" && v.generationJobId)
+              .map((v) => (
+                <div className="mt-3" key={v.id}>
+                  <Link className="text-link" to={"/create/" + v.generationJobId}>
+                    <Clapperboard size={16} />
+                    View video from {new Date(v.createdAt).toLocaleString()}
+                  </Link>
+                </div>
+              ))}
+          </details>
+        )}
+        <details className="editor-card">
+          <summary>Title and description</summary>
+          <div className="mt-5 space-y-4">
+            <Field label="Video title">
+              <input
+                className={fieldClass}
+                disabled={locked}
+                maxLength={120}
+                value={draft.title}
+                onChange={(event) => change("title", event.target.value)}
+              />
+            </Field>
+            <Field label="Opening hook">
+              <textarea
+                className={`${fieldClass} resize-y`}
+                disabled={locked}
+                rows={2}
+                maxLength={400}
+                value={draft.hook}
+                onChange={(event) => change("hook", event.target.value)}
+              />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Call to action">
+                <input
+                  className={fieldClass}
+                  disabled={locked}
+                  maxLength={300}
+                  value={draft.callToAction}
+                  onChange={(event) => change("callToAction", event.target.value)}
+                />
+              </Field>
+              <Field label="Language">
+                <input
+                  className={fieldClass}
+                  disabled={locked}
+                  maxLength={60}
+                  value={draft.language}
+                  onChange={(event) => change("language", event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="YouTube description">
+              <textarea
+                className={`${fieldClass} resize-y`}
+                disabled={locked}
+                rows={3}
+                maxLength={2_000}
+                value={draft.description}
+                onChange={(event) => change("description", event.target.value)}
+              />
+            </Field>
+            <Field label="Hashtags" hint="Separate hashtags with spaces.">
+              <input
+                className={fieldClass}
+                disabled={locked}
+                value={draft.hashtags.join(" ")}
+                onChange={(event) =>
+                  change("hashtags", event.target.value.split(/\s+/).filter(Boolean))
+                }
+              />
+            </Field>
+          </div>
+        </details>
+        <section className="editor-card space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold tracking-tight">Scene narration</h2>
+            <span
+              className={
+                total === draft.totalDuration ? "text-sm text-zinc-500" : "text-sm text-rose-700"
+              }
             >
-              <Save size={14} />
+              {total} of {draft.totalDuration} seconds
+            </span>
+          </div>
+          {draft.scenes.map((scene, index) => (
+            <article key={scene.sceneNumber} className="border-t border-zinc-200 pt-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-violet-700">Scene {scene.sceneNumber}</h3>
+                <label className="flex items-center gap-2 text-xs text-zinc-500">
+                  <Clock3 size={14} />
+                  <input
+                    className="rounded-lg border border-zinc-200 px-2 py-1.5 text-sm text-zinc-900"
+                    type="number"
+                    min="1"
+                    max="60"
+                    aria-label={"Scene " + scene.sceneNumber + " duration"}
+                    disabled={locked}
+                    value={scene.duration}
+                    onChange={(e) => changeScene(index, "duration", e.target.value)}
+                  />
+                  sec
+                </label>
+              </div>
+              <textarea
+                aria-label={"Scene " + scene.sceneNumber + " narration"}
+                className={fieldClass + " resize-y leading-relaxed"}
+                rows={2}
+                maxLength={1200}
+                disabled={locked}
+                value={scene.narration}
+                onChange={(e) => changeScene(index, "narration", e.target.value)}
+              />
+              <details className="mt-2">
+                <summary className="text-zinc-500">
+                  <span className="text-xs font-semibold">Visuals and transition</span>
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <Field label="Visual description">
+                    <textarea
+                      className={`${fieldClass} resize-y`}
+                      disabled={locked}
+                      rows={2}
+                      maxLength={500}
+                      value={scene.visualDescription}
+                      onChange={(event) =>
+                        changeScene(index, "visualDescription", event.target.value)
+                      }
+                    />
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Mood">
+                      <input
+                        className={fieldClass}
+                        disabled={locked}
+                        maxLength={60}
+                        value={scene.mood}
+                        onChange={(event) => changeScene(index, "mood", event.target.value)}
+                      />
+                    </Field>
+                    <Field label="Transition">
+                      <input
+                        className={fieldClass}
+                        disabled={locked}
+                        maxLength={60}
+                        value={scene.transition}
+                        onChange={(event) => changeScene(index, "transition", event.target.value)}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </details>
+            </article>
+          ))}
+        </section>
+        {approved && (
+          <>
+            <MediaAssetsPanel
+              request={request}
+              getToken={getToken}
+              scriptId={scriptId}
+              scenes={query.data.scenes}
+            />
+            <VideoRenderPanel request={request} getToken={getToken} scriptId={scriptId} />
+            <details className="rounded-2xl border border-zinc-200 bg-white p-4">
+              <summary className="cursor-pointer text-xs font-medium text-zinc-600 hover:text-zinc-800">
+                Advanced visual templates
+              </summary>
+              <div className="mt-4">
+                <VisualPlannerPanel
+                  request={request}
+                  scriptId={scriptId}
+                  scenes={query.data.scenes}
+                />
+              </div>
+            </details>
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {!approved && (
+            <Button
+              variant="secondary"
+              disabled={busy || !dirty}
+              onClick={() => saveMutation.mutate()}
+            >
+              <Save size={15} />
               {saveMutation.isPending ? "Saving…" : "Save changes"}
             </Button>
           )}
-          {!locked && (
-            <Button
-              type="button"
-              disabled={approveMutation.isPending || saveMutation.isPending}
-              onClick={() => approveMutation.mutate()}
-              className="h-10 border border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200 hover:bg-emerald-400/[0.14]"
-            >
-              <Check size={14} />
-              {approveMutation.isPending ? "Approving…" : "Approve script"}
+          {!approved && (
+            <Button variant="secondary" disabled={busy} onClick={() => approveMutation.mutate()}>
+              <Check size={15} />
+              {approveMutation.isPending ? "Approving…" : "Approve and lock"}
             </Button>
           )}
-          <Button
-            type="button"
-            disabled={regenerateMutation.isPending}
-            onClick={() => regenerateMutation.mutate()}
-            className="h-10 border border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07]"
-          >
-            <Sparkles size={14} />
-            {regenerateMutation.isPending ? "Queuing…" : "Regenerate"}
+          <Button variant="ghost" disabled={busy} onClick={() => regenerateMutation.mutate()}>
+            <Sparkles size={15} />
+            {regenerateMutation.isPending ? "Starting…" : "Rewrite script"}
           </Button>
-          {saveMutation.isSuccess && (
-            <span className="self-center text-xs text-emerald-300">Changes saved</span>
+          {saveMutation.isSuccess && !dirty && (
+            <span className="text-xs text-emerald-700">Changes saved</span>
           )}
         </div>
-        <p className="text-[10px] leading-relaxed text-zinc-700">
-          Generated scripts are drafts. No external research is performed, so verify facts before
-          publishing. YouTube publishing remains deferred to Phase 5.
-        </p>
+        {!approved && (
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Approving locks this version and opens advanced media controls. You can generate a
+            private video while your script is still a draft.
+          </p>
+        )}
       </div>
     </PageFrame>
   );

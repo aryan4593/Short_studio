@@ -23,12 +23,14 @@ export function createScriptGenerationProcessor({
       where: { id: payload.generationJobId, userId: payload.userId, projectId: payload.projectId },
     });
     if (!storedJob) throw new Error("Generation job record does not exist.");
+    const direct = storedJob.input?.kind === "short-generation";
 
     const completedScript = await database.generatedScript.findUnique({
       where: { generationJobId: storedJob.id },
       select: { id: true },
     });
     if (completedScript) {
+      if (direct) return { scriptId: completedScript.id };
       await database.generationJob.update({
         where: { id: storedJob.id },
         data: {
@@ -52,7 +54,7 @@ export function createScriptGenerationProcessor({
       data: {
         status: "ACTIVE",
         currentStage: "script-generation",
-        progress: 10,
+        progress: direct ? 4 : 10,
         attempts: { increment: 1 },
         startedAt: storedJob.startedAt ?? new Date(),
         finishedAt: null,
@@ -60,10 +62,10 @@ export function createScriptGenerationProcessor({
         errorMessage: null,
       },
     });
-    await job.updateProgress(10);
+    await job.updateProgress(direct ? 4 : 10);
 
     const provider = providerFactory();
-    await job.updateProgress(25);
+    if (!direct) await job.updateProgress(25);
     let generated;
     try {
       generated = await generateScript({ provider, request, wordsPerMinute });
@@ -97,7 +99,7 @@ export function createScriptGenerationProcessor({
       throw error;
     }
 
-    await job.updateProgress(75);
+    if (!direct) await job.updateProgress(75);
     const { script } = generated;
     const persisted = await database.$transaction(async (transaction) => {
       const created = await transaction.generatedScript.create({
@@ -125,19 +127,25 @@ export function createScriptGenerationProcessor({
       });
       await transaction.generationJob.update({
         where: { id: storedJob.id },
-        data: {
-          status: "COMPLETED",
-          currentStage: "completed",
-          progress: 100,
-          result: { kind: "script-generation", scriptId: created.id },
-          errorCode: null,
-          errorMessage: null,
-          finishedAt: new Date(),
-        },
+        data: direct
+          ? {
+              currentStage: "media-prepare",
+              progress: 10,
+              result: { kind: "short-generation", scriptId: created.id },
+            }
+          : {
+              status: "COMPLETED",
+              currentStage: "completed",
+              progress: 100,
+              result: { kind: "script-generation", scriptId: created.id },
+              errorCode: null,
+              errorMessage: null,
+              finishedAt: new Date(),
+            },
       });
       return created;
     });
-    await job.updateProgress(100);
+    if (!direct) await job.updateProgress(100);
     log.info(
       {
         generationJobId: storedJob.id,

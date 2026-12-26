@@ -179,8 +179,11 @@ test("draft scripts can be edited and approved scripts become read-only", async 
     $transaction: async (callback) =>
       callback({
         generatedScript: {
-          update: async ({ data }) => {
+          updateMany: async ({ data, where }) => {
+            assert.equal(where.userId, record.userId);
+            assert.equal(where.status, "DRAFT");
             record = { ...record, ...data, updatedAt: new Date() };
+            return { count: 1 };
           },
         },
         scriptScene: {

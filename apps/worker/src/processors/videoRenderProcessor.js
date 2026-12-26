@@ -21,10 +21,12 @@ export function createVideoRenderProcessor({
       where: { id: payload.generationJobId, userId: payload.userId, projectId: payload.projectId },
     });
     if (!storedJob) throw new Error("Video render job record does not exist.");
+    const direct = storedJob.input?.kind === "short-generation";
 
     const existingVideo = await database.video.findFirst({
       where: {
         id: payload.videoId,
+        generationJobId: storedJob.id,
         userId: payload.userId,
         projectId: payload.projectId,
         generatedScriptId: payload.generatedScriptId,
@@ -42,7 +44,7 @@ export function createVideoRenderProcessor({
         id: payload.generatedScriptId,
         userId: payload.userId,
         projectId: payload.projectId,
-        status: "APPROVED",
+        ...(direct ? {} : { status: "APPROVED" }),
       },
       include: {
         scenes: { orderBy: { sceneNumber: "asc" } },
@@ -60,8 +62,8 @@ export function createVideoRenderProcessor({
         data: {
           status: "ACTIVE",
           currentStage: "video-render",
-          progress: 10,
-          attempts: { increment: 1 },
+          progress: direct ? 78 : 10,
+          attempts: { increment: direct ? 0 : 1 },
           startedAt: storedJob.startedAt ?? new Date(),
           finishedAt: null,
           errorCode: null,
@@ -73,7 +75,7 @@ export function createVideoRenderProcessor({
         data: { status: "ACTIVE", errorMessage: null },
       });
     });
-    await job.updateProgress(10);
+    await job.updateProgress(direct ? 78 : 10);
 
     try {
       const storage = storageFactory();
@@ -86,7 +88,8 @@ export function createVideoRenderProcessor({
         ffmpegBin,
         ffprobeBin,
         options: payload.options,
-        onProgress: async (progress) => {
+        onProgress: async (value) => {
+          const progress = direct ? 78 + Math.round(value * 0.21) : value;
           await database.generationJob.update({
             where: { id: storedJob.id },
             data: { progress },

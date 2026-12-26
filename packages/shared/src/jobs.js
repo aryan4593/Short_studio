@@ -7,6 +7,9 @@ export const infrastructureJobPayloadSchema = z.object({
   projectId: z.string().min(1),
 });
 
+/** A single durable job owns the script (when new), media and reserved video. */
+export const shortGenerationJobPayloadSchema = infrastructureJobPayloadSchema.strict();
+
 export const scriptGenerationJobPayloadSchema = z
   .object({
     generationJobId: z.string().min(1),

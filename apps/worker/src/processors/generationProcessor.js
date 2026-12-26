@@ -7,6 +7,8 @@ import { scriptGenerationProcessor } from "./scriptGenerationProcessor.js";
 import { visualPlanningProcessor } from "./visualPlanningProcessor.js";
 import { mediaPrepareProcessor } from "./mediaPrepareProcessor.js";
 import { videoRenderProcessor } from "./videoRenderProcessor.js";
+import { shortGenerationProcessor } from "./shortGenerationProcessor.js";
+import { SHORT_GENERATE_JOB } from "@shorts/shared/queues";
 
 const logger = pino({ name: "shorts-worker", level: workerConfig.logLevel });
 
@@ -70,6 +72,7 @@ async function infrastructureCheck(job) {
 }
 
 export const generationProcessor = createProcessorRegistry({
+  [SHORT_GENERATE_JOB]: shortGenerationProcessor,
   "generation.create": infrastructureCheck,
   "scripts.generate": scriptGenerationProcessor,
   "visuals.plan": visualPlanningProcessor,

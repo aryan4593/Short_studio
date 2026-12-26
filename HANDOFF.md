@@ -8,6 +8,8 @@ Phases 1, 2, 3A, 3A.1, 3B (media/TTS/subtitles), and 4 (FFmpeg 1080×1920 video 
 
 ## Current work
 
+- Completed the creator dashboard and one-click video flow. Prompt or draft submissions run in one background job. Review is optional and publishing stays disabled. In an isolated checkout, npm test passed 82/82, npm run test:integration passed 3/3, video-engine tests passed 5/5, and build, lint, Prisma validate and migrate status passed. Verified a 1080×1920 H.264/AAC MP4 using mock scripts, Piper and FFmpeg. Hosted generation was not tested end to end.
+
 - Added **AI custom code-driven Canvas animations** (`visualMode: "ai-animation"`):
   - `packages/ai-core/src/visual/animationPlanner.js`: synthesizes bespoke per-scene HTML5 Canvas 2D JavaScript animations (`planSceneCanvasAnimation`, `validateCanvasRenderBody`, `buildFallbackCanvasBody`) so topics like Graph BFS, algorithms, and science draw actual animated diagrams/queues/nodes synchronized to time `t`, with visual continuity across scenes and 1 bounded syntax/runtime repair retry.
   - `packages/video-engine/src/canvasRenderer.js`: renders deterministic 1080×1920 30 FPS Canvas animations via isolated headless Chrome/Edge (`default-src 'none'` CSP) piped directly into FFmpeg MP4 (`renderCanvasAnimationToMp4`).

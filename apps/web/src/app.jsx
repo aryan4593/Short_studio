@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ProtectedDashboardRoute, ProtectedPage } from "./pages/dashboard.jsx";
+import { ShortPage } from "./pages/shortPage.jsx";
 import {
   ProjectScriptsPage,
   ScriptEditorPage,
@@ -17,13 +19,24 @@ const queryClient = new QueryClient({
   },
 });
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ScrollToTop />
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<ProtectedDashboardRoute />} />
+          <Route path="/projects" element={<ProtectedDashboardRoute />} />
+          <Route path="/create/:jobId" element={<ProtectedPage component={ShortPage} />} />
           <Route
             path="/projects/:projectId/scripts"
             element={<ProtectedPage component={ProjectScriptsPage} />}

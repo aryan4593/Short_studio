@@ -51,7 +51,7 @@ worker.on("failed", (job, error) => {
             : "infrastructure-check";
   void prisma.generationJob
     .updateMany({
-      where: { id: job.id, status: { not: "FAILED" } },
+      where: { id: job.id, status: { in: ["ACTIVE", "QUEUED"] } },
       data: {
         status: isFinalAttempt ? "FAILED" : "QUEUED",
         currentStage: isFinalAttempt ? "failed" : stage,

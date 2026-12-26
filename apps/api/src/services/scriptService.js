@@ -174,11 +174,22 @@ function createScriptService({
     };
     const output = editableScriptSchema.parse({ ...currentOutput, ...patch });
     const config = scriptGenerationRequestSchema.shape.config.parse(current.configuration);
-    validateScriptQuality(output, config, wordsPerMinute);
+    try {
+      validateScriptQuality(output, config, wordsPerMinute);
+    } catch (error) {
+      if (error.name !== "ScriptQualityError") throw error;
+      throw new HttpError(400, "INVALID_SCRIPT", error.message);
+    }
 
     await database.$transaction(async (transaction) => {
-      await transaction.generatedScript.update({
-        where: { id: scriptId },
+      const updated = await transaction.generatedScript.updateMany({
+        where: {
+          id: scriptId,
+          userId,
+          status: "DRAFT",
+          videos: { none: { status: { in: ["ACTIVE", "QUEUED"] } } },
+          generationJob: { status: { notIn: ["ACTIVE", "QUEUED"] } },
+        },
         data: {
           title: output.title,
           hook: output.hook,
@@ -190,6 +201,12 @@ function createScriptService({
           hashtags: output.hashtags,
         },
       });
+      if (!updated.count)
+        throw new HttpError(
+          409,
+          "SCRIPT_LOCKED",
+          "This script is approved or a video is still in progress.",
+        );
       await transaction.scriptScene.deleteMany({ where: { generatedScriptId: scriptId } });
       await transaction.scriptScene.createMany({
         data: output.scenes.map((scene) => ({ generatedScriptId: scriptId, ...scene })),

@@ -107,13 +107,16 @@ export function createMediaPrepareProcessor({
       where: { id: payload.generationJobId, userId: payload.userId, projectId: payload.projectId },
     });
     if (!storedJob) throw new Error("Media preparation job record does not exist.");
+    const direct = storedJob.input?.kind === "short-generation";
 
     const script = await database.generatedScript.findFirst({
       where: {
         id: payload.generatedScriptId,
         userId: payload.userId,
         projectId: payload.projectId,
-        status: "APPROVED",
+        ...(direct
+          ? { videos: { some: { userId: payload.userId, generationJobId: storedJob.id } } }
+          : { status: "APPROVED" }),
       },
       include: {
         scenes: { orderBy: { sceneNumber: "asc" } },
@@ -142,7 +145,7 @@ export function createMediaPrepareProcessor({
         status: "ACTIVE",
         currentStage: "media-prepare",
         progress: 10,
-        attempts: { increment: 1 },
+        attempts: { increment: direct && !storedJob.input.scriptId ? 0 : 1 },
         startedAt: storedJob.startedAt ?? new Date(),
         finishedAt: null,
         errorCode: null,
@@ -770,6 +773,7 @@ export function createMediaPrepareProcessor({
         audioCount,
         subtitleAssetId,
       };
+      if (direct) return result;
       await database.generationJob.update({
         where: { id: storedJob.id },
         data: {

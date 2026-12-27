@@ -6,6 +6,7 @@ import { useAuthorizedObjectUrl, useGenerateShort } from "../hooks/useShort.js";
 import { apiRequest } from "../services/api.js";
 
 const stages = {
+  "topic-selection": "Picking a topic and writing your prompt",
   "script-generation": "Writing the script",
   "script-validation": "Checking the script",
   "media-prepare": "Preparing scenes",
@@ -40,6 +41,15 @@ function VideoResult({ job, getToken }) {
         <p>
           {Math.round(durationMs / 1000)} sec · {width} × {height} · MP4
         </p>
+        {job.generatedScript?.originalPrompt && (
+          <details>
+            <summary className="text-sm font-semibold text-violet-700">Topic and prompt</summary>
+            <p>
+              <strong>{job.project.title}</strong>
+            </p>
+            <p>{job.generatedScript.originalPrompt}</p>
+          </details>
+        )}
         <div className="result-actions">
           {url && (
             <a href={url} download={"short-" + videoId + ".mp4"} className="generate-btn">
@@ -137,7 +147,12 @@ export function ShortPage({ getToken }) {
               ) : (
                 job && (
                   <>
-                    <p>{job.generatedScript?.title ?? job.project.title}</p>
+                    <p>
+                      {job.currentStage === "topic-selection"
+                        ? "AI is choosing an idea for your Short."
+                        : (job.generatedScript?.title ?? job.project.title)}
+                    </p>
+                    {job.result?.kind === "video-idea" && <p>{job.result.prompt}</p>}
                     <div className="job-progress">
                       <progress aria-label="Generation progress" max="100" value={job.progress} />
                       <strong>{job.progress}%</strong>

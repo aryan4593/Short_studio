@@ -8,6 +8,13 @@ Phases 1, 2, 3A, 3A.1, 3B (media/TTS/subtitles), and 4 (FFmpeg 1080×1920 video 
 
 ## Current work
 
+- Completed random video and script generation. Leave the dashboard prompt empty or supply a genre, mood, audience or other preferences. The worker selects one of three AI-generated topic and prompt pairs, saves the choice before scripting, and reuses it on redelivery. See [the session log](docs/session-logs/2026-12-27-random-video.md).
+- Verified in an isolated checkout with `npm test` (86/86), `npm run test:integration` (3/3), `node --test packages/video-engine/test/*.test.js` (5/5), `npm run build` with the public Clerk key, `npm run lint`, Prisma validate and migration status (five migrations current). `npm run smoke` passed against the isolated API. The repository-wide format check still flags 24 unrelated files. Changed files passed Prettier and `git diff --check`.
+- Live Groq generated a sci-fi idea and prompt. Separately, a local mock AI run with Piper and FFmpeg returned a 27.1-second 1080×1920 H.264/AAC MP4 from an empty request. A genre-only request stopped at script review as intended. The local Clerk API rejected an anonymous random submission with 401. No interactive browser test or full hosted render ran.
+
+- Enabled Clerk in the local development launcher and ignored root environment. Clerk's frontend and backend returned matching key IDs. The API restricts authorized parties to the configured web origin. Changing sessions resets the React Query cache and editor state. Development projects stay with `local_dev_user`.
+- Verified public readiness (200), anonymous projects, scripts, jobs and generation (401) and invalid bearer tokens (401). In the isolated checkout, `npm test` passed 82/82, `npm run test:integration` passed 3/3, `npm run build` passed with and without the public Clerk key, and lint, Prisma validate and migration status passed. Repository-wide `npm run format:check` flagged existing files. Both changed app files passed Prettier. No interactive login, authenticated smoke test or two-account check was performed.
+
 - Completed the creator dashboard and one-click video flow. Prompt or draft submissions run in one background job. Review is optional and publishing stays disabled. In an isolated checkout, npm test passed 82/82, npm run test:integration passed 3/3, video-engine tests passed 5/5, and build, lint, Prisma validate and migrate status passed. Verified a 1080×1920 H.264/AAC MP4 using mock scripts, Piper and FFmpeg. Hosted generation was not tested end to end.
 
 - Added **AI custom code-driven Canvas animations** (`visualMode: "ai-animation"`):
@@ -121,6 +128,7 @@ Phases 1, 2, 3A, 3A.1, 3B, and 4 are implemented. All unit tests (76/76 across 1
 ## Checks executed and results
 
 - All-scenes latency/failover fix: `npm test` — passed (7 test files); `npm run lint` — passed; `npm run format:check` — passed; `git diff --check` — passed. No new live provider request was made.
+- Ponytail setup: skill validator — passed; Codex app-server skill discovery — Ponytail enabled at `.agents/skills/ponytail/SKILL.md`; isolated checkout `npm test` — passed (82/82); `npm run test:integration` — passed (3/3) with local mock providers; `npm run build` — passed; `npm run lint` — passed; Prisma validate and migration status — passed. The isolated checkout's format check reported 25 pre-existing formatting issues outside the Ponytail files. No live provider call was made.
 - Scene validation non-response follow-up: API liveness and readiness returned healthy; DB/Redis checks passed. `npm test`, lint, format, and diff checks passed. No live provider request was made.
 - Provider retry pacing: `npm test`, `npm run lint`, `npm run format:check`, and `git diff --check` passed. Tests assert 1s/2s/4s retries and no retry for exhausted daily quota. No live provider request was made.
 - Phase 3A.1: `npm test` — passed (7 test files; includes 15 visual planning/schema tests); `npm run lint` — passed; `npm run format:check` — passed; `npm run build` — passed with the existing Vite bundle-size advisory. No integration/database or live provider test was run.
@@ -148,4 +156,4 @@ Phases 1, 2, 3A, 3A.1, 3B, and 4 are implemented. All unit tests (76/76 across 1
 
 ## Last updated
 
-2026-12-12 (Asia/Kolkata date)
+2026-12-27 (Asia/Kolkata date)

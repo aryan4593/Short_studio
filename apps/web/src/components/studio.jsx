@@ -91,6 +91,10 @@ export function StudioHeader({ getToken }) {
       <StudioDialog title="Making your first Short" dialogRef={help}>
         <p>Describe a topic and who it’s for, or choose a prompt to get started.</p>
         <p>
+          Select <strong>Random video</strong> to let AI pick the topic and write the prompt. Leave
+          the box empty or add a genre, mood or audience, like “a cozy mystery for teens”.
+        </p>
+        <p>
           Choose a length and tone. Select <strong>Generate video</strong> to write the script,
           narrate the scenes and render a vertical MP4.
         </p>

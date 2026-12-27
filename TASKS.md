@@ -5,7 +5,7 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 ## Pending
 
 - [x] **P2 — Start PostgreSQL/Redis, apply Phase 3B/4 migrations, and verify full stack end-to-end.** Dependencies: PostgreSQL & Redis running locally. Applied all 5 Prisma migrations to PostgreSQL 18 (`shorts_dev`), started portable Redis 8.12.2 (`PONG`), and verified Phase 2/3A DB+Redis integration tests (`2/2`).
-- [ ] **P2 — Verify hosted Clerk auth and cross-account isolation.** Dependencies: Clerk development keys and a running local stack.
+- [ ] **P2 — Verify hosted Clerk login and cross-account isolation.** Local Clerk is enabled and anonymous access checks passed. Requires two signed-in test accounts.
 - [ ] **P3 — Implement Phase 5 YouTube OAuth & publishing.** Dependencies: Google OAuth app credentials and encrypted token storage/rotation.
 - [ ] **P3 — Decide production deployment, storage, OAuth encryption/key rotation, observability, and retention policies.** Dependencies: deployment and product requirements.
 
@@ -14,6 +14,8 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 None.
 
 ## Completed
+
+- [x] **P1 — Generate a random video with optional genre or preferences.** Reused the script and video jobs. Verified AI idea selection, saved prompts, duplicate requests, review mode and an isolated MP4 render.
 
 - [x] **P1 — Redesign Shorts Studio and add one-click video generation.** Verified background rendering, optional review, project search and video preview.
 - [x] **P1 — Implement Phase 4 FFmpeg 1080×1920 video rendering.** Dependencies: Phase 3A/3B compositions, TTS audio, and subtitles. Added `packages/video-engine` (FFmpeg scene filtergraph composer, ASS subtitle burning, `ffprobe` quality checks, SVG renderer), `20261212000400_phase4_video_rendering` migration, owner-scoped `/api/scripts/:scriptId/videos` API with Range streaming, `videoRenderProcessor`, web `VideoRenderPanel` preview/download UI, and a real FFmpeg render verification test.

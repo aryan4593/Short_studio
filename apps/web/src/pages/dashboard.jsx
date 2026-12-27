@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Dices,
   FileText,
   FolderOpen,
   History,
@@ -107,16 +108,19 @@ function CreateVideo({ getToken }) {
     setValidation("");
     if (generate.isError) generate.reset();
   }
-  function submit(event) {
-    event.preventDefault();
+  function submit(random = false) {
     if (generate.isPending) return;
-    if (prompt.trim().length < 8) {
-      setValidation("Describe your idea in at least 8 characters.");
+    if (!random && prompt.trim().length < 8) {
+      setValidation(
+        "Enter at least 8 characters or choose " +
+          (reviewFirst ? "Random script." : "Random video."),
+      );
       field.current.focus();
       return;
     }
+    setValidation("");
     generate.mutate({
-      prompt: prompt.trim(),
+      ...(random ? { random: true, preferences: prompt.trim() } : { prompt: prompt.trim() }),
       duration: parseInt(duration, 10),
       tone,
       reviewFirst,
@@ -129,12 +133,18 @@ function CreateVideo({ getToken }) {
       <section className="studio-hero">
         <h1>What will you create?</h1>
         <p>Turn your idea into a narrated video in one click.</p>
-        <form className="composer" onSubmit={submit}>
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
           <textarea
             ref={field}
             value={prompt}
-            aria-label="Describe your video"
-            placeholder="Describe the video you want to create…"
+            aria-label="Video description or optional genre and preferences for a random idea"
+            placeholder="Describe your video. For a random idea, add a genre or leave this blank…"
             maxLength={2000}
             disabled={generate.isPending}
             onChange={(e) => updateIdea(e.target.value)}
@@ -176,7 +186,28 @@ function CreateVideo({ getToken }) {
                 <SlidersHorizontal size={17} />
               </button>
             </div>
-            <GenerateButton reviewFirst={reviewFirst} pending={generate.isPending} type="submit" />
+            <div className="composer-actions">
+              <button
+                type="button"
+                className="random-btn"
+                title="Let AI choose the topic and prompt. Leave the box empty for a complete surprise."
+                disabled={generate.isPending}
+                onClick={() => submit(true)}
+              >
+                <Dices size={18} aria-hidden="true" />
+                {generate.isPending && generate.variables?.random
+                  ? "Starting…"
+                  : reviewFirst
+                    ? "Random script"
+                    : "Random video"}
+              </button>
+              <GenerateButton
+                reviewFirst={reviewFirst}
+                disabled={generate.isPending}
+                pending={generate.isPending && !generate.variables?.random}
+                type="submit"
+              />
+            </div>
           </div>
         </form>
         <StudioDialog title="Video settings" dialogRef={settings}>

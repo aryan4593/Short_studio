@@ -7,6 +7,15 @@ function makeNarration(wordCount, topic) {
 }
 
 function createMockScript(context) {
+  if (context.task === "video-ideas") {
+    return {
+      ideas: ["A hidden doorway", "The last train", "A floating garden"].map((topic) => ({
+        topic,
+        prompt:
+          `Test idea about ${topic.toLowerCase()}. Reveal an unexpected detail in the final scene. ${context.preferences.slice(0, 120)}`.trim(),
+      })),
+    };
+  }
   const { topic, config } = context;
   const wordsPerMinute = context.wordsPerMinute ?? 145;
   const baseSeconds = Math.floor(config.targetDuration / config.sceneCount);

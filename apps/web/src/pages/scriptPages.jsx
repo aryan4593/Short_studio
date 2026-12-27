@@ -1347,6 +1347,10 @@ export function ScriptEditorPage({ getToken }) {
         <details className="editor-card">
           <summary>Title and description</summary>
           <div className="mt-5 space-y-4">
+            <div className="rounded-xl bg-violet-50 p-4 text-sm text-zinc-700">
+              <h3 className="mb-1 font-semibold text-violet-800">Video prompt</h3>
+              <p className="whitespace-pre-wrap break-words">{query.data.originalPrompt}</p>
+            </div>
             <Field label="Video title">
               <input
                 className={fieldClass}

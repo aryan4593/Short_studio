@@ -235,6 +235,36 @@ button:disabled {
   padding: 0;
   width: 40px;
 }
+.composer-bar,
+.composer-actions {
+  flex-wrap: wrap;
+}
+.composer-actions {
+  display: flex;
+  gap: 9px;
+  margin-left: auto;
+}
+.random-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 15px;
+  min-height: 42px;
+  background: #f3efff;
+  border: 1px solid #e0d6ff;
+  color: #6231ce;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  transition: background-color 0.18s ease;
+}
+.random-btn:hover {
+  background: #e9e0ff;
+}
+.random-btn:disabled {
+  opacity: 0.7;
+}
 .generate-btn {
   line-height: 1.25;
   min-height: 46px;
@@ -757,6 +787,14 @@ button:disabled {
     flex-direction: column;
     align-items: stretch;
   }
+  .composer-actions {
+    margin-left: 0;
+  }
+  .composer-actions button {
+    flex: 1 0 auto;
+    font-size: 13px;
+    padding: 0 10px;
+  }
   .composer-options {
     justify-content: start;
   }
@@ -854,6 +892,9 @@ button:disabled {
   }
 }
 @media (max-width: 395px) {
+  .composer-actions {
+    flex-direction: column-reverse;
+  }
   .studio-header nav a svg,
   .composer-options .composer-option:first-child svg:first-child {
     display: none;

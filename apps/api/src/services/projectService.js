@@ -184,7 +184,7 @@ export async function getOwnedGenerationJob(userId, generationJobId) {
         where: { userId },
         select: { id: true, generatedScriptId: true, status: true, durationMs: true },
       },
-      generatedScript: { select: { id: true, title: true } },
+      generatedScript: { select: { id: true, title: true, originalPrompt: true } },
     },
   });
 }

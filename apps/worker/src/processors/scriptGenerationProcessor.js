@@ -1,5 +1,6 @@
 import { UnrecoverableError } from "bullmq";
 import {
+  chooseVideoIdea,
   generateScript,
   scriptGenerationRequestSchema,
   ScriptGenerationError,
@@ -44,17 +45,16 @@ export function createScriptGenerationProcessor({
       return { scriptId: completedScript.id };
     }
 
-    const request = scriptGenerationRequestSchema.parse({
-      projectId: payload.projectId,
-      topic: storedJob.input?.topic,
-      config: storedJob.input?.config,
-    });
+    const { input } = storedJob;
+    const savedIdea = storedJob.result?.kind === "video-idea" ? storedJob.result : null;
+    const needsIdea = input.random && !savedIdea;
+    const progress = direct ? 4 : 10;
     await database.generationJob.update({
       where: { id: storedJob.id },
       data: {
         status: "ACTIVE",
-        currentStage: "script-generation",
-        progress: direct ? 4 : 10,
+        currentStage: needsIdea ? "topic-selection" : "script-generation",
+        progress: needsIdea ? 1 : progress,
         attempts: { increment: 1 },
         startedAt: storedJob.startedAt ?? new Date(),
         finishedAt: null,
@@ -62,9 +62,54 @@ export function createScriptGenerationProcessor({
         errorMessage: null,
       },
     });
-    await job.updateProgress(direct ? 4 : 10);
+    await job.updateProgress(needsIdea ? 1 : progress);
 
     const provider = providerFactory();
+    let topic = savedIdea?.prompt ?? input.topic;
+    if (needsIdea) {
+      let idea;
+      try {
+        idea = await chooseVideoIdea({
+          provider,
+          preferences: input.preferences,
+          config: input.config,
+        });
+      } catch (error) {
+        const message = "Couldn’t pick a video idea. Try random generation again or enter a topic.";
+        await database.generationJob.update({
+          where: { id: storedJob.id, userId: payload.userId, projectId: payload.projectId },
+          data: {
+            status: "FAILED",
+            errorCode: error?.code?.startsWith?.("LLM_") ? error.code : "IDEA_GENERATION_FAILED",
+            errorMessage: message,
+            finishedAt: new Date(),
+          },
+        });
+        throw new UnrecoverableError(message);
+      }
+      // Keep input unchanged for idempotency. A resumed job must use the same prompt.
+      await database.generationJob.update({
+        where: { id: storedJob.id, userId: payload.userId, projectId: payload.projectId },
+        data: {
+          currentStage: "script-generation",
+          progress,
+          result: { kind: "video-idea", ...idea },
+          project: {
+            update: {
+              where: { userId: payload.userId },
+              data: { title: idea.topic, prompt: idea.prompt },
+            },
+          },
+        },
+      });
+      topic = idea.prompt;
+      await job.updateProgress(progress);
+    }
+    const request = scriptGenerationRequestSchema.parse({
+      projectId: payload.projectId,
+      topic,
+      config: input.config,
+    });
     if (!direct) await job.updateProgress(25);
     let generated;
     try {

@@ -9,16 +9,19 @@ const settings = {
   visualMode: z.enum(["ai-animation", "script-driven"]).default("ai-animation"),
   captions: z.boolean().default(true),
 };
+const creation = {
+  duration: scriptGenerationConfigSchema.shape.targetDuration.default(30),
+  tone: scriptGenerationConfigSchema.shape.tone.default("Educational"),
+  reviewFirst: z.boolean().default(false),
+  ...settings,
+};
 export const shortRequestSchema = z.union([
-  z
-    .object({
-      prompt: z.string().trim().min(8).max(2000),
-      duration: scriptGenerationConfigSchema.shape.targetDuration.default(30),
-      tone: scriptGenerationConfigSchema.shape.tone.default("Educational"),
-      reviewFirst: z.boolean().default(false),
-      ...settings,
-    })
-    .strict(),
+  z.strictObject({ prompt: z.string().trim().min(8).max(2000), ...creation }),
+  z.strictObject({
+    random: z.literal(true),
+    preferences: z.string().trim().max(2000).default(""),
+    ...creation,
+  }),
   z.object({ scriptId: z.string().trim().min(1).max(128), ...settings }).strict(),
 ]);
 
@@ -38,7 +41,9 @@ function jobInput(options) {
   });
   return {
     kind: options.reviewFirst ? "script-generation" : "short-generation",
-    topic: options.prompt,
+    ...(options.random
+      ? { random: true, preferences: options.preferences }
+      : { topic: options.prompt }),
     config,
     visualMode,
     captions,
@@ -97,8 +102,10 @@ export function createShortService({ database = prisma, queue } = {}) {
             const project = await tx.project.create({
               data: {
                 userId,
-                prompt: options.prompt,
-                title: options.prompt.split(/\s+/).slice(0, 9).join(" ").slice(0, 80),
+                prompt: options.random ? options.preferences : options.prompt,
+                title: options.random
+                  ? "Random video"
+                  : options.prompt.split(/\s+/).slice(0, 9).join(" ").slice(0, 80),
               },
             });
             projectId = project.id;
@@ -110,7 +117,11 @@ export function createShortService({ database = prisma, queue } = {}) {
               input,
               idempotencyKey,
               status: "QUEUED",
-              currentStage: options.scriptId ? "media-prepare" : "script-generation",
+              currentStage: options.random
+                ? "topic-selection"
+                : options.scriptId
+                  ? "media-prepare"
+                  : "script-generation",
               progress: 0,
             },
           });

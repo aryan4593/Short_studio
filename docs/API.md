@@ -50,6 +50,16 @@ Example response:
 }
 ```
 
+### `POST /api/projects/generate`
+
+Send a UUID in `Idempotency-Key`. The signed-in owner gets a queued job with HTTP 202. Retrying the same submission returns that job with HTTP 200. Use a new key to draw a fresh idea.
+
+- Send `{"random":true}` for a surprise, or `{"random":true,"preferences":"A cozy sci-fi mystery for teens"}` to guide the AI. Preferences accept up to 2,000 characters and respect the configured prompt limit.
+- Alternatively, supply a specific `prompt` of at least eight characters or an existing `scriptId`. These three modes are mutually exclusive.
+- New projects accept `duration` (30, 45 or 60 seconds), `tone` and `reviewFirst`. Review stops after the script. Videos include captions by default.
+
+The `topic-selection` stage asks the configured language model for three topic and prompt pairs. The worker selects one at random and saves it on the project before starting the script. The selected prompt becomes the script’s `originalPrompt`. Poll `GET /api/generation-jobs/:jobId` for progress. Nothing is published.
+
 ### `POST /api/projects`
 
 Creates a user-owned project and persists a generation-job row before submitting to BullMQ. Returns promptly with `202 Accepted`; it never waits for the worker.

@@ -93,6 +93,41 @@ test(
       /not found/,
     );
 
+    const randomKey = randomUUID();
+    const random = await service.generate(userId, { random: true }, randomKey);
+    assert.equal(random.job.currentStage, "topic-selection");
+    const randomTask = jobs.get(random.job.id);
+    assert.equal(randomTask.name, SHORT_GENERATE_JOB);
+    const rendered = await processShort(randomTask);
+    const generated = await scripts.getById(userId, rendered.scriptId);
+    const project = await prisma.project.findUnique({
+      where: { id: random.job.projectId, userId },
+    });
+    assert.ok(project.prompt.includes(project.title.toLowerCase()));
+    assert.equal(generated.originalPrompt, project.prompt);
+    assert.equal(
+      (await service.generate(userId, { random: true }, randomKey)).job.id,
+      random.job.id,
+    );
+    assert.deepEqual(await processShort(randomTask), rendered);
+    assert.equal(count, 2);
+    await assert.rejects(
+      service.generate(userId, { random: true, preferences: "Sci-fi" }, randomKey),
+      { status: 409 },
+    );
+
+    const guided = await service.generate(
+      userId,
+      { random: true, preferences: "  Noir  ", reviewFirst: true },
+      randomUUID(),
+    );
+    const guidedTask = jobs.get(guided.job.id);
+    assert.equal(guidedTask.name, SCRIPT_GENERATE_JOB);
+    const guidedScript = await writeScript(guidedTask);
+    const draft = await scripts.getById(userId, guidedScript.scriptId);
+    assert.match(draft.originalPrompt, /Noir$/);
+    assert.equal(await prisma.video.count({ where: { generatedScriptId: draft.id } }), 0);
+
     const review = await service.generate(userId, { prompt, reviewFirst: true }, randomUUID());
     const scriptOnly = jobs.get(review.job.id);
     assert.equal(scriptOnly.name, SCRIPT_GENERATE_JOB);

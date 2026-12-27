@@ -78,6 +78,43 @@ test("script processor invokes the selected LLM, persists the script/scenes, and
   assert.deepEqual(progress, [10, 25, 75, 100]);
 });
 
+test("a resumed random job reuses its saved prompt without drawing another idea", async () => {
+  const saved = {
+    kind: "video-idea",
+    topic: "Glowing water",
+    prompt: "Explain why ocean waves can glow at night.",
+  };
+  const processor = createScriptGenerationProcessor({
+    database: {
+      generationJob: {
+        findFirst: async () => ({
+          id: "job-1",
+          input: { random: true, preferences: "", config: input.config },
+          result: saved,
+        }),
+        update: async () => ({}),
+      },
+      generatedScript: { findUnique: async () => null },
+      $transaction: async (fn) =>
+        fn({
+          generatedScript: {
+            create: async ({ data }) => {
+              assert.equal(data.originalPrompt, saved.prompt);
+              return { id: "script-1" };
+            },
+          },
+          generationJob: { update: async () => ({}) },
+        }),
+    },
+    providerFactory: () => new MockLLMProvider(),
+    log: { info() {} },
+  });
+  await processor({
+    data: { generationJobId: "job-1", userId: "user-1", projectId: "project-1" },
+    updateProgress: async () => {},
+  });
+});
+
 test("processor returns an already saved script on a repeated delivery", async () => {
   let providerCreated = false;
   const updates = [];

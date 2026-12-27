@@ -23,6 +23,7 @@ export function createApp() {
       clerkMiddleware({
         publishableKey: env.CLERK_PUBLISHABLE_KEY,
         secretKey: env.CLERK_SECRET_KEY,
+        authorizedParties: [new URL(env.CORS_ORIGIN).origin],
       }),
     );
   }

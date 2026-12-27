@@ -12,7 +12,10 @@ export async function generateShort(request, response) {
       "Send a UUID in the Idempotency-Key header.",
     );
   const parsed = shortRequestSchema.safeParse(request.body);
-  if (!parsed.success || parsed.data.prompt?.length > env.MAX_PROJECT_PROMPT_LENGTH) {
+  if (
+    !parsed.success ||
+    (parsed.data.prompt ?? parsed.data.preferences ?? "").length > env.MAX_PROJECT_PROMPT_LENGTH
+  ) {
     throw new HttpError(400, "INVALID_SHORT", "Check your prompt, duration and video settings.");
   }
   const { job, reused } = await shortService.generate(request.authUserId, parsed.data, key.data);

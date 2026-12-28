@@ -304,13 +304,14 @@ function formatMsShort(ms) {
 function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
   const queryClient = useQueryClient();
   const [options, setOptions] = useState({
-    visualMode: "ai-animation",
+    visualMode: "storyboard",
     mediaPreference: "video-or-image",
     generateImages: true,
     generateAudio: true,
     generateSubtitles: true,
   });
   const [activeJobId, setActiveJobId] = useState(null);
+  const [replacementQueries, setReplacementQueries] = useState({});
 
   const mediaQuery = useQuery({
     queryKey: ["script-media", scriptId],
@@ -328,17 +329,25 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
     if (["COMPLETED", "FAILED"].includes(jobQuery.data?.status)) {
       queryClient.invalidateQueries({ queryKey: ["script-media", scriptId] });
       queryClient.invalidateQueries({ queryKey: ["visual-compositions", scriptId] });
-      if (jobQuery.data.status === "COMPLETED") setActiveJobId(null);
     }
   }, [jobQuery.data?.status, queryClient, scriptId]);
 
   const assets = mediaQuery.data?.assets ?? [];
   const prepareMutation = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (replacement) =>
       request(`/api/scripts/${scriptId}/media/prepare`, {
         method: "POST",
         headers: { "Idempotency-Key": crypto.randomUUID() },
-        body: { ...options, force: assets.length > 0 },
+        body: replacement
+          ? {
+              visualMode: "storyboard",
+              mediaPreference: options.mediaPreference,
+              generateAudio: false,
+              generateSubtitles: false,
+              force: true,
+              ...replacement,
+            }
+          : { ...options, force: assets.length > 0 },
       }),
     onSuccess: (result) => {
       setActiveJobId(result.job.id);
@@ -362,13 +371,17 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
     URL.revokeObjectURL(url);
   }
 
-  const videoClipAssets = assets.filter((item) => item.type === "VIDEO_CLIP");
-  const imageAssets = assets.filter((item) => item.type === "IMAGE");
+  const visualAssets = assets
+    .filter((item) => ["VIDEO_CLIP", "IMAGE"].includes(item.type))
+    .sort(
+      (a, b) =>
+        (a.metadata?.sceneNumber ?? 0) - (b.metadata?.sceneNumber ?? 0) ||
+        (a.metadata?.shotIndex ?? 0) - (b.metadata?.shotIndex ?? 0),
+    );
   const audioAssets = assets.filter((item) => item.type === "AUDIO");
   const subtitleAsset = assets.find((item) => item.type === "SUBTITLE");
-  const usesMockMedia = [...videoClipAssets, ...imageAssets].some(
-    (item) => item.provider === "mock-media",
-  );
+  const usesMockMedia = visualAssets.some((item) => item.provider === "mock-media");
+  const missingShots = mediaQuery.data?.missingShots ?? [];
   const isBusy =
     prepareMutation.isPending ||
     activeStatuses.has(jobQuery.data?.status) ||
@@ -381,8 +394,8 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
         <div>
           <h2 className="text-sm font-semibold text-zinc-900">Media, voiceover & subtitles</h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500">
-            Generate custom animated visual explanations directly from your script (or pull stock
-            photos/clips), synthesize voiceovers, and build timed VTT/SRT subtitles.
+            Plan stock shots or animations from your script, then check the previews before
+            rendering.
           </p>
         </div>
         <Button
@@ -410,14 +423,15 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
               setOptions((current) => ({ ...current, visualMode: event.target.value }))
             }
           >
+            <option value="storyboard">Storyboard (matched footage, photos, or diagrams)</option>
             <option value="ai-animation">
               AI custom animations (code-driven, explains any topic)
             </option>
-            <option value="script-driven">Stock photos / clips (Openverse, Pixabay, Pexels)</option>
+            <option value="script-driven">Stock photos / clips (animations if no match)</option>
             <option value="template">From template visual compositions</option>
           </select>
         </label>
-        {options.visualMode === "script-driven" && (
+        {["storyboard", "script-driven"].includes(options.visualMode) && (
           <label className="block text-xs text-zinc-600">
             <span className="mb-1.5 block">Clip preference</span>
             <select
@@ -428,7 +442,7 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
                 setOptions((current) => ({ ...current, mediaPreference: event.target.value }))
               }
             >
-              <option value="video-or-image">Real video clips (with image fallback)</option>
+              <option value="video-or-image">Prefer clips, then images</option>
               <option value="image-only">Photos / images only</option>
             </select>
           </label>
@@ -458,10 +472,8 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
 
       {usesMockMedia && (
         <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-700">
-          Mock placeholder visuals were generated because <code>MEDIA_PROVIDER</code> is set to{" "}
-          <code>mock</code>. Set <code>MEDIA_PROVIDER=openverse</code> (no API key required) or
-          configure <code>pixabay</code> / <code>pexels</code> in <code>.env</code>, restart the
-          worker, and click <strong>Refresh media</strong> for real visuals.
+          This script has placeholder visuals. Choose Refresh media to use stock visuals where
+          available or generate scene animations.
         </div>
       )}
 
@@ -470,6 +482,61 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
           prepareMutation.error?.message ??
           (jobQuery.data?.status === "FAILED" ? jobQuery.data.errorMessage : null)}
       </ErrorMessage>
+
+      {missingShots.length > 0 && (
+        <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900" role="status">
+          <p className="font-semibold">No suitable match for these storyboard shots</p>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {missingShots.map((shot) => (
+              <li key={`${shot.sceneNumber}:${shot.shotIndex}`}>
+                Scene {shot.sceneNumber}, shot {shot.shotIndex + 1} · {shot.description}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {options.visualMode === "storyboard" && (
+        <details className="rounded-xl border border-zinc-200 p-3">
+          <summary className="cursor-pointer text-xs font-semibold">Replace a scene visual</summary>
+          <div className="mt-3 space-y-3">
+            {scenes.map((scene) => (
+              <div key={scene.id} className="space-y-1">
+                <p className="text-xs text-zinc-600">
+                  Scene {scene.sceneNumber} · {scene.narration}
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    aria-label={`Stock search for scene ${scene.sceneNumber}`}
+                    className={fieldClass}
+                    maxLength={100}
+                    placeholder="Search for a place or subject"
+                    value={replacementQueries[scene.id] ?? ""}
+                    onChange={(event) =>
+                      setReplacementQueries((queries) => ({
+                        ...queries,
+                        [scene.id]: event.target.value,
+                      }))
+                    }
+                  />
+                  <Button
+                    type="button"
+                    disabled={isBusy || (replacementQueries[scene.id]?.trim().length ?? 0) < 3}
+                    onClick={() =>
+                      prepareMutation.mutate({
+                        targetSceneId: scene.id,
+                        stockQuery: replacementQueries[scene.id].trim(),
+                      })
+                    }
+                  >
+                    Find visual
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {audioAssets.length > 0 && (
         <div className="space-y-2">
@@ -553,59 +620,67 @@ function MediaAssetsPanel({ request, getToken, scriptId, scenes }) {
         </div>
       )}
 
-      {videoClipAssets.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-zinc-800">
-            Scene video clips ({videoClipAssets.length})
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {videoClipAssets.map((asset) => (
-              <article
-                key={asset.id}
-                className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
-              >
-                <AuthorizedClipPreview
-                  path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
-                  getToken={getToken}
-                />
-                <div className="text-xs text-zinc-700">
-                  Scene {asset.metadata?.sceneNumber ?? "?"} · {asset.provider}
-                  {asset.metadata?.durationSec ? ` · ${asset.metadata.durationSec}s` : ""}
+      {visualAssets.length > 0 && (
+        <div className="space-y-4">
+          <h3 className="text-sm font-semibold text-zinc-900">Shot previews</h3>
+          {scenes.map((scene) => {
+            const shots = visualAssets.filter((asset) => asset.scriptSceneId === scene.id);
+            if (!shots.length) return null;
+            return (
+              <section key={scene.id} className="space-y-2">
+                <h4 className="text-xs font-semibold text-zinc-800">Scene {scene.sceneNumber}</h4>
+                <p className="text-xs text-zinc-600">{scene.narration}</p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {shots.map((asset) => {
+                    const mediaPath = `/api/scripts/${scriptId}/media/assets/${asset.id}/content`;
+                    const source =
+                      asset.metadata?.landingUrl ??
+                      asset.metadata?.pexelsUrl ??
+                      asset.metadata?.pixabayUrl ??
+                      "";
+                    return (
+                      <article
+                        key={asset.id}
+                        className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
+                      >
+                        {asset.type === "VIDEO_CLIP" ? (
+                          <AuthorizedClipPreview path={mediaPath} getToken={getToken} />
+                        ) : (
+                          <AuthorizedImagePreview
+                            path={mediaPath}
+                            alt={asset.metadata?.description ?? "Scene visual"}
+                            getToken={getToken}
+                          />
+                        )}
+                        <p className="text-xs text-zinc-700">
+                          {asset.metadata?.shotIndex != null
+                            ? `Shot ${asset.metadata.shotIndex + 1} · `
+                            : ""}
+                          {asset.provider}
+                        </p>
+                        {asset.metadata?.description && (
+                          <p className="text-xs text-zinc-700">{asset.metadata.description}</p>
+                        )}
+                        {asset.metadata?.attribution && (
+                          <p className="text-xs text-zinc-500">{asset.metadata.attribution}</p>
+                        )}
+                        {/^https:\/\//i.test(source) && (
+                          <a
+                            href={source}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-violet-700 underline"
+                          >
+                            View source and license
+                          </a>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
-                {asset.metadata?.attribution && (
-                  <p className="truncate text-xs text-zinc-500">{asset.metadata.attribution}</p>
-                )}
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {imageAssets.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-zinc-800">
-            Resolved image assets ({imageAssets.length})
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {imageAssets.map((asset) => (
-              <article
-                key={asset.id}
-                className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
-              >
-                <AuthorizedImagePreview
-                  path={`/api/scripts/${scriptId}/media/assets/${asset.id}/content`}
-                  alt={asset.metadata?.description ?? "Scene asset"}
-                  getToken={getToken}
-                />
-                <div className="text-xs text-zinc-700">
-                  Scene {asset.metadata?.sceneNumber ?? "?"} · {asset.provider}
-                </div>
-                {asset.metadata?.attribution && (
-                  <p className="truncate text-xs text-zinc-500">{asset.metadata.attribution}</p>
-                )}
-              </article>
-            ))}
-          </div>
+              </section>
+            );
+          })}
         </div>
       )}
     </section>
@@ -676,7 +751,10 @@ function VideoRenderPanel({ request, getToken, scriptId }) {
     (Boolean(activeJobId) && jobQuery.isLoading);
 
   return (
-    <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6">
+    <section
+      id="render-video"
+      className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-sm font-semibold text-zinc-900">Rendered video (1080×1920)</h2>
@@ -1296,6 +1374,10 @@ export function ScriptEditorPage({ getToken }) {
           <Link to={"/create/" + inProgress.generationJobId} className="generate-btn">
             View progress
           </Link>
+        ) : approved ? (
+          <a href="#render-video" className="generate-btn">
+            Go to render
+          </a>
         ) : (
           <GenerateButton
             disabled={busy}

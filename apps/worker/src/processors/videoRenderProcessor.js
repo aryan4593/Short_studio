@@ -106,6 +106,12 @@ export function createVideoRenderProcessor({
         durationMs: rendered.probe.durationMs,
         width: rendered.probe.width,
         height: rendered.probe.height,
+        ...(storedJob.result?.missingShots?.length
+          ? { missingShots: storedJob.result.missingShots }
+          : {}),
+        ...(storedJob.result?.fallbackScenes?.length
+          ? { fallbackScenes: storedJob.result.fallbackScenes }
+          : {}),
       };
 
       await database.$transaction(async (transaction) => {

@@ -8,4 +8,5 @@ export * from "./visual/registries.js";
 export * from "./visual/templateElements.js";
 export * from "./visual/planner.js";
 export * from "./visual/animationPlanner.js";
+export * from "./visual/shotPlanner.js";
 export * from "./media/index.js";

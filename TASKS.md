@@ -6,17 +6,32 @@ Keep this list synchronized with `HANDOFF.md`. Priorities: `P0` urgent/blocking,
 
 - [x] **P2 — Start PostgreSQL/Redis, apply Phase 3B/4 migrations, and verify full stack end-to-end.** Dependencies: PostgreSQL & Redis running locally. Applied all 5 Prisma migrations to PostgreSQL 18 (`shorts_dev`), started portable Redis 8.12.2 (`PONG`), and verified Phase 2/3A DB+Redis integration tests (`2/2`).
 - [ ] **P2 — Verify hosted Clerk login and cross-account isolation.** Local Clerk is enabled and anonymous access checks passed. Requires two signed-in test accounts.
+- [ ] **P2 — Compare local narrator voices and add editorial audio controls.** Benchmark Kokoro against the current Piper voice with the same scripts before changing the default. Align spoken-word timing where needed.
+- [ ] **P2 — Add shot uploads and benchmark local generation for custom visuals.** Evaluate local image generation and short image-to-video clips on the 4 GB RTX 3050 before choosing which models to integrate.
 - [ ] **P3 — Implement Phase 5 YouTube OAuth & publishing.** Dependencies: Google OAuth app credentials and encrypted token storage/rotation.
 - [ ] **P3 — Decide production deployment, storage, OAuth encryption/key rotation, observability, and retention policies.** Dependencies: deployment and product requirements.
 
 ## In progress
 
-None.
+- None.
 
 ## Completed
 
+- [x] **P1 — Continue storyboard generation when primary stock is unavailable.** Use an illustration for the affected scene and identify illustrated scenes in the result.
+
+- [x] **P1 — Improve storyboard recovery after missed stock searches.** Shorten fallback searches, handle graphic end cards, track missing shots per scene, and support exact Wikimedia file titles in Openverse mode.
+
+- [x] **P1 — Improve Short visuals and pacing.** Added storyboard planning, stock metadata and local CLIP ranking, scene preview and replacement, and multi-shot FFmpeg rendering. Verified the running editor and an isolated 1080×1920 export.
+
+- [x] **P1 — Keep video media preparation working when licensed stock visuals are unavailable.** Broaden Commons searches, accept CC0/PD images, switch failed stock sourcing to Canvas animations, and use a deterministic visual if the animation LLM fails. Verified unit, integration, build, lint, and live worker startup. Existing failed jobs need a new Refresh media request.
+
+- [x] **P1 — Recover web images when Openverse reaches its anonymous search limit.** Added Wikimedia Commons fallback, a cached cooldown, a regression test and corrected the media warning.
+
+- [x] **P1 — Enable real web sourced visuals locally.** Set Openverse in the local environment, restarted and verified the worker, downloaded live images, and improved the media refresh panel.
+
 - [x] **P1 — Generate a random video with optional genre or preferences.** Reused the script and video jobs. Verified AI idea selection, saved prompts, duplicate requests, review mode and an isolated MP4 render.
 
+- [x] **P2 — Set up Ponytail for coding tasks in this workspace.** Added `.agents/skills/ponytail/SKILL.md`, linked it from `AGENTS.md`, and validated repository-scope Codex discovery.
 - [x] **P1 — Redesign Shorts Studio and add one-click video generation.** Verified background rendering, optional review, project search and video preview.
 - [x] **P1 — Implement Phase 4 FFmpeg 1080×1920 video rendering.** Dependencies: Phase 3A/3B compositions, TTS audio, and subtitles. Added `packages/video-engine` (FFmpeg scene filtergraph composer, ASS subtitle burning, `ffprobe` quality checks, SVG renderer), `20261212000400_phase4_video_rendering` migration, owner-scoped `/api/scripts/:scriptId/videos` API with Range streaming, `videoRenderProcessor`, web `VideoRenderPanel` preview/download UI, and a real FFmpeg render verification test.
 - [x] **P1 — Implement Phase 3B media sourcing, TTS voiceover, and subtitle generation.** Dependencies: Phase 3A visual compositions and `GeneratedAsset` schema. Added additive migration `20261212000300_phase3b_media_assets`, path-safe local storage (`packages/shared/src/storage.js`), `MockMediaProvider`/`PexelsMediaProvider`, `MockTTSProvider`/`PiperTTSProvider` + RIFF WAV parser, deterministic VTT/SRT subtitle aligner, composition asset resolver, owner-scoped `/api/scripts/:scriptId/media` endpoints, `mediaPrepareProcessor`, dashboard `MediaAssetsPanel`, and deterministic unit tests.

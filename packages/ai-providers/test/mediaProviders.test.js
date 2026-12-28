@@ -352,3 +352,134 @@ test("OpenverseMediaProvider searches tall photos without an API key and falls b
   assert.equal(asset.license, "CC BY 4.0");
   assert.equal(asset.attribution, "Photo by Goa Explorer (Openverse)");
 });
+
+test("OpenverseMediaProvider searches Commons when Openverse has no match", async () => {
+  const requests = [];
+  const provider = new OpenverseMediaProvider({
+    fetchFn: async (url) => {
+      const address = String(url);
+      requests.push(address);
+      if (address.includes("api.openverse.org")) return Response.json({ results: [] });
+      if (address.includes("commons.wikimedia.org/w/api.php")) {
+        return Response.json({
+          query: {
+            pages: {
+              9: {
+                pageid: 9,
+                title: "File:Garden.jpg",
+                imageinfo: [
+                  {
+                    mime: "image/jpeg",
+                    width: 1200,
+                    height: 1800,
+                    thumburl: "https://upload.wikimedia.org/garden.jpg",
+                    extmetadata: { LicenseShortName: { value: "CC BY 4.0" } },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }
+      return new Response(new Uint8Array(256).fill(1), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+  const asset = await provider.resolveImage({ description: "garden" });
+  assert.equal(asset.provider, "wikimedia-commons");
+  assert.ok(requests.some((url) => url.includes("api.openverse.org")));
+  assert.ok(requests.some((url) => url.includes("commons.wikimedia.org/w/api.php")));
+});
+
+test("OpenverseMediaProvider uses licensed Commons images after a daily search limit", async () => {
+  const requests = [];
+  const provider = new OpenverseMediaProvider({
+    fetchFn: async (url) => {
+      const address = String(url);
+      requests.push(address);
+      if (address.includes("api.openverse.org")) {
+        return new Response("", { status: 429, headers: { "Retry-After": "900" } });
+      }
+      if (address.includes("commons.wikimedia.org/w/api.php")) {
+        return Response.json({
+          query: {
+            pages: {
+              7: {
+                pageid: 7,
+                title: "File:Garden.jpg",
+                imageinfo: [
+                  {
+                    mime: "image/jpeg",
+                    width: 1200,
+                    height: 1800,
+                    thumbwidth: 800,
+                    thumbheight: 1200,
+                    thumburl: "https://upload.wikimedia.org/garden.jpg",
+                    descriptionurl: "https://commons.wikimedia.org/wiki/File:Garden.jpg",
+                    extmetadata: { LicenseShortName: { value: "CC BY-SA 4.0" } },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }
+      return new Response(new Uint8Array(256).fill(1), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+  const first = await provider.resolveImage({ description: "garden" });
+  const second = await provider.resolveImage({ description: "garden" });
+  assert.equal(first.provider, "wikimedia-commons");
+  assert.equal(first.license, "CC BY-SA 4.0");
+  assert.equal(first.metadata.landingUrl, "https://commons.wikimedia.org/wiki/File:Garden.jpg");
+  assert.equal(requests.filter((url) => url.includes("api.openverse.org")).length, 1);
+  assert.equal(second.providerAssetId, "7");
+});
+
+test("OpenverseMediaProvider broadens Commons searches and accepts CC0 images", async () => {
+  const searches = [];
+  const provider = new OpenverseMediaProvider({
+    fetchFn: async (url) => {
+      const address = String(url);
+      if (address.includes("commons.wikimedia.org/w/api.php")) {
+        const query = new URL(address).searchParams.get("gsrsearch");
+        searches.push(query);
+        if (query !== "glass filetype:bitmap") return Response.json({ query: { pages: {} } });
+        return Response.json({
+          query: {
+            pages: {
+              8: {
+                pageid: 8,
+                title: "File:Glass.jpg",
+                imageinfo: [
+                  {
+                    mime: "image/jpeg",
+                    width: 1200,
+                    height: 1800,
+                    thumburl: "https://upload.wikimedia.org/glass.jpg",
+                    descriptionurl: "https://commons.wikimedia.org/wiki/File:Glass.jpg",
+                    extmetadata: { LicenseShortName: { value: "CC0" } },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }
+      return new Response(new Uint8Array(256).fill(1), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+  const asset = await provider.resolveImage({ description: "A floating city made of glass" });
+  assert.equal(asset.provider, "wikimedia-commons");
+  assert.equal(asset.license, "CC0");
+  assert.ok(searches.length > 2);
+  assert.equal(searches.at(-1), "glass filetype:bitmap");
+});

@@ -97,6 +97,7 @@ function CreateVideo({ getToken }) {
   const [duration, setDuration] = useState("30 sec");
   const [tone, setTone] = useState("Educational");
   const [reviewFirst, setReviewFirst] = useState(false);
+  const [visualMode, setVisualMode] = useState("storyboard");
   const [captions, setCaptions] = useState(true);
   const [validation, setValidation] = useState("");
   const [setIndex, changeSet] = useState(0);
@@ -124,6 +125,7 @@ function CreateVideo({ getToken }) {
       duration: parseInt(duration, 10),
       tone,
       reviewFirst,
+      visualMode,
       captions: reviewFirst || captions,
     });
   }
@@ -211,6 +213,16 @@ function CreateVideo({ getToken }) {
           </div>
         </form>
         <StudioDialog title="Video settings" dialogRef={settings}>
+          {!reviewFirst && (
+            <label>
+              <span>Visual style</span>
+              <select value={visualMode} onChange={(event) => setVisualMode(event.target.value)}>
+                <option value="storyboard">Storyboard</option>
+                <option value="ai-animation">Canvas animation</option>
+                <option value="script-driven">Stock media</option>
+              </select>
+            </label>
+          )}
           <label>
             <span>
               Review script first<small>Stop after writing so you can edit each scene.</small>

@@ -41,6 +41,15 @@ function VideoResult({ job, getToken }) {
         <p>
           {Math.round(durationMs / 1000)} sec · {width} × {height} · MP4
         </p>
+        {job.result.missingShots?.length > 0 && (
+          <p>Some alternate shots had no suitable match. Those scenes use their primary shot.</p>
+        )}
+        {job.result.fallbackScenes?.length > 0 && (
+          <p>
+            Stock was unavailable for scenes {job.result.fallbackScenes.join(", ")}. Those scenes
+            use illustrations.
+          </p>
+        )}
         {job.generatedScript?.originalPrompt && (
           <details>
             <summary className="text-sm font-semibold text-violet-700">Topic and prompt</summary>

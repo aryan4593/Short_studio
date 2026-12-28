@@ -23,6 +23,10 @@ export const subtitleTrackSchema = z
   })
   .strict();
 
-export const mediaPrepareRequestSchema = mediaPrepareOptionsSchema.extend({
-  targetSceneId: z.string().trim().min(1).max(128).optional(),
-});
+export const mediaPrepareRequestSchema = mediaPrepareOptionsSchema
+  .extend({ targetSceneId: z.string().trim().min(1).max(128).optional() })
+  .refine(
+    ({ targetSceneId, stockQuery, visualMode, generateImages }) =>
+      !stockQuery || (targetSceneId && visualMode === "storyboard" && generateImages),
+    { path: ["stockQuery"], message: "A stock query requires a single storyboard scene." },
+  );

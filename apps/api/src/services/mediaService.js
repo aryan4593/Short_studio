@@ -118,6 +118,15 @@ export function createMediaService({
     });
     const active = activeJobs.find((job) => requestMatches(job, matchInput));
     if (active) return { job: active, reused: true };
+    if (
+      activeJobs.some(
+        ({ input }) =>
+          input?.scriptId === scriptId &&
+          ["media-prepare", "video-render", "short-generation"].includes(input.kind),
+      )
+    ) {
+      throw new HttpError(409, "MEDIA_BUSY", "Wait for this script's current media or video job.");
+    }
 
     const job = await database.generationJob.create({
       data: {
@@ -165,17 +174,51 @@ export function createMediaService({
   async function listForScript(userId, scriptId) {
     const script = await database.generatedScript.findFirst({
       where: { id: scriptId, userId },
-      select: { id: true },
+      select: { id: true, projectId: true, scenes: { select: { id: true, sceneNumber: true } } },
     });
     if (!script) throw new HttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
 
-    const assets = await database.generatedAsset.findMany({
-      where: { userId, generatedScriptId: scriptId },
-      orderBy: [{ type: "asc" }, { createdAt: "asc" }],
-    });
+    const [assets, recent] = await Promise.all([
+      database.generatedAsset.findMany({
+        where: { userId, generatedScriptId: scriptId },
+        orderBy: [{ type: "asc" }, { createdAt: "asc" }],
+      }),
+      database.generationJob.findMany({
+        where: {
+          userId,
+          projectId: script.projectId,
+          status: { in: ["COMPLETED", "FAILED"] },
+          result: { path: ["scriptId"], equals: scriptId },
+          OR: [
+            { input: { path: ["kind"], equals: "short-generation" } },
+            { input: { path: ["options", "generateImages"], equals: true } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 32,
+        select: { input: true, result: true },
+      }),
+    ]);
+    const outstanding = new Set(script.scenes.map(({ sceneNumber }) => sceneNumber));
+    const missingShots = [];
+    for (const { input, result } of recent) {
+      const covered = script.scenes.filter(
+        (scene) => !input?.targetSceneId || input.targetSceneId === scene.id,
+      );
+      for (const { sceneNumber } of covered) {
+        if (!outstanding.delete(sceneNumber)) continue;
+        missingShots.push(
+          ...(result?.missingShots ?? []).filter((shot) => shot.sceneNumber === sceneNumber),
+        );
+      }
+      if (!outstanding.size) break;
+    }
     const serialized = assets.map(serializeAsset);
     return {
       assets: serialized,
+      missingShots: missingShots.sort(
+        (a, b) => a.sceneNumber - b.sceneNumber || a.shotIndex - b.shotIndex,
+      ),
       summary: {
         total: serialized.length,
         images: serialized.filter((item) => item.type === "IMAGE").length,

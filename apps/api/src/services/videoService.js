@@ -110,6 +110,15 @@ export function createVideoService({
         reused: true,
       };
     }
+    if (
+      activeJobs.some(
+        ({ input }) =>
+          input?.scriptId === scriptId &&
+          ["media-prepare", "video-render", "short-generation"].includes(input.kind),
+      )
+    ) {
+      throw new HttpError(409, "VIDEO_BUSY", "Wait for this script's current media or video job.");
+    }
 
     let job;
     let video;

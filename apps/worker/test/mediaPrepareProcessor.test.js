@@ -13,6 +13,178 @@ import {
 } from "@shorts/ai-core";
 import { createMediaPrepareProcessor } from "../src/processors/mediaPrepareProcessor.js";
 
+test("storyboard keeps matched shots and illustrates only scenes missing primary stock", async () => {
+  const makeShot = (query) => ({ description: query, query, requiredTerms: [query] });
+  const shots = ["Kyoto", "Sakura", "Mount Fuji"].map(makeShot);
+  const rows = [];
+  const searches = [];
+  const processor = createMediaPrepareProcessor({
+    database: {
+      generationJob: {
+        findFirst: async () => ({
+          id: "job",
+          result: {
+            shotPlan: {
+              scenes: [
+                { sceneId: "scene-1", mode: "stock", shots: shots.slice(0, 2) },
+                { sceneId: "scene-2", mode: "stock", shots: shots.slice(2) },
+              ],
+            },
+          },
+        }),
+        update: async () => {},
+      },
+      generatedScript: {
+        findFirst: async () => ({
+          id: "script",
+          projectId: "project",
+          scenes: [1, 2].map((n) => ({ id: `scene-${n}`, sceneNumber: n, duration: 5 })),
+        }),
+      },
+      generatedAsset: {
+        findMany: async () => [],
+        upsert: async ({ create }) => {
+          rows.push(create);
+          return { ...create, id: create.assetKey };
+        },
+      },
+    },
+    storageFactory: () => ({
+      putObject: async ({ key, body }) => ({ storageKey: key, sizeBytes: body.length }),
+    }),
+    mediaProviderFactory: () => ({
+      name: "pixabay",
+      async resolveImage({ shotQuery, requiredTerms, excludeIds }) {
+        searches.push([shotQuery, requiredTerms, excludeIds]);
+        if (shotQuery === "Mount Fuji")
+          throw Object.assign(new Error("No results"), { code: "MEDIA_NOT_FOUND" });
+        return {
+          bytes: Buffer.from("image"),
+          mimeType: "image/jpeg",
+          provider: "pixabay",
+          providerAssetId: shotQuery,
+        };
+      },
+    }),
+    canvasRenderFn: async ({ renderBody }) => {
+      assert.match(renderBody, /CONCEPT VISUAL/);
+      return { bytes: Buffer.from("animation"), width: 1080, height: 1920 };
+    },
+    log: { info() {} },
+  });
+  const result = await processor({
+    data: {
+      generationJobId: "job",
+      generatedScriptId: "script",
+      userId: "user",
+      projectId: "project",
+      options: { visualMode: "storyboard", generateAudio: false, generateSubtitles: false },
+    },
+    updateProgress: async () => {},
+  });
+  assert.deepEqual(searches[1], ["Sakura", ["Sakura"], ["Kyoto"]]);
+  assert.equal(result.imageCount, 2);
+  assert.deepEqual(
+    rows
+      .filter(({ type }) => type === "IMAGE")
+      .map(({ metadata }) => [metadata.shotIndex, metadata.shotCount]),
+    [
+      [0, 2],
+      [1, 2],
+    ],
+  );
+  assert.equal(new Set(rows.map(({ storageKey }) => storageKey)).size, 3);
+  assert.deepEqual(result.missingShots, []);
+  assert.deepEqual(result.fallbackScenes, [2]);
+  assert.equal(rows[2].metadata.stockFallbackReason, "MEDIA_NOT_FOUND");
+});
+
+test("missing stock visuals fall back to a generated animation", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-stock-fallback-"));
+  try {
+    let errorCode = "MEDIA_NOT_FOUND";
+    const assets = [];
+    const database = {
+      generationJob: {
+        findFirst: async () => ({
+          id: "job",
+          userId: "user",
+          projectId: "project",
+          input: { kind: "media-prepare" },
+        }),
+        update: async () => ({}),
+      },
+      generatedScript: {
+        findFirst: async () => ({
+          id: "script",
+          projectId: "project",
+          title: "Imaginary city",
+          status: "APPROVED",
+          language: "English",
+          scenes: [
+            {
+              id: "scene",
+              sceneNumber: 1,
+              duration: 5,
+              narration: "Explore an imaginary city.",
+              visualDescription: "A floating city made of glass",
+              mood: "dreamy",
+            },
+          ],
+          visualCompositions: [],
+        }),
+      },
+      generatedAsset: {
+        findMany: async () => assets,
+        deleteMany: async () => ({ count: 0 }),
+        upsert: async ({ create }) => {
+          const asset = { id: "asset-1", ...create };
+          assets.push(asset);
+          return asset;
+        },
+      },
+    };
+    const processor = createMediaPrepareProcessor({
+      database,
+      storageFactory: () => createLocalAssetStorage({ rootDir: tempRoot }),
+      mediaProviderFactory: () => ({
+        name: "openverse",
+        async resolveImage() {
+          const error = new Error("No results");
+          error.code = errorCode;
+          throw error;
+        },
+      }),
+      llmProviderFactory: () => ({ name: "mock" }),
+      canvasRenderFn: async () => ({ bytes: Buffer.from("rendered"), width: 1080, height: 1920 }),
+      log: { info() {} },
+    });
+    const job = {
+      data: {
+        generationJobId: "job",
+        userId: "user",
+        projectId: "project",
+        generatedScriptId: "script",
+        options: {
+          visualMode: "script-driven",
+          generateImages: true,
+          generateAudio: false,
+          generateSubtitles: false,
+        },
+      },
+      updateProgress: async () => {},
+    };
+    const result = await processor(job);
+    assert.equal(result.videoClipCount, 1);
+    assert.equal(assets[0].provider, "ai-canvas");
+    errorCode = "MEDIA_TIMEOUT";
+    const retry = await processor(job);
+    assert.equal(retry.videoClipCount, 1);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test("mediaPrepareProcessor resolves visual images, synthesizes scene WAV audio, and writes subtitles", async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "shorts-worker-media-"));
   try {

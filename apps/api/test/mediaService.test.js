@@ -25,6 +25,7 @@ function makeDatabase({ script = ownedScript, assets = [] } = {}) {
         where.id === script?.id && where.userId === script?.userId ? script : null,
     },
     generationJob: {
+      findFirst: async () => null,
       findUnique: async ({ where }) =>
         jobs.find(
           (job) =>
@@ -159,4 +160,27 @@ test("media controller rejects missing Idempotency-Key header", async () => {
   );
   assert.equal(statusCode, 400);
   assert.equal(body.error.code, "INVALID_IDEMPOTENCY_KEY");
+});
+
+test("a successful scene replacement clears only that scene's missing shots", async () => {
+  const scenes = [
+    { id: "scene-1", sceneNumber: 1 },
+    { id: "scene-2", sceneNumber: 2 },
+  ];
+  const database = makeDatabase({ script: { ...ownedScript, scenes } });
+  database.generationJob.findMany = async () => [
+    { input: { targetSceneId: "scene-1" }, result: { missingShots: [] } },
+    {
+      input: {},
+      result: {
+        missingShots: [
+          { sceneNumber: 1, shotIndex: 0 },
+          { sceneNumber: 2, shotIndex: 0 },
+        ],
+      },
+    },
+  ];
+  const service = createMediaService({ database });
+  const { missingShots } = await service.listForScript("user-a", "script-1");
+  assert.deepEqual(missingShots, [{ sceneNumber: 2, shotIndex: 0 }]);
 });

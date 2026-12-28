@@ -43,6 +43,14 @@ npm run db:deploy
 
 The worker reads provider settings from the root `.env`. Provider failover is disabled unless `LLM_FALLBACK_PROVIDER` explicitly enables it.
 
+## Storyboard visuals
+
+New videos default to **Storyboard**. The worker makes one structured planning request per media job. It can use one or two stock shots for a real-world scene or a Canvas animation for an explanatory or illustrative scene. Storyboard providers use focused queries and require specified landmark or subject terms in source metadata. When a primary stock shot is unavailable, the worker makes a local Canvas illustration for that scene and identifies it in the result. An explicit **Replace a scene visual** search keeps the current visual if the new search fails and keeps the existing voiceover and captions.
+
+Set `MEDIA_PROVIDER=pixabay` with `PIXABAY_API_KEY` for footage and photos, or `MEDIA_PROVIDER=openverse` for keyless images with Wikimedia Commons fallback. Pexels also supports footage when configured. The editor displays the available source and license information. Review each shot’s relevance and license before publishing.
+
+Metadata ranking runs by default. To also compare available stock thumbnails locally, install the optional `@huggingface/transformers` package in the worker environment and point `STOCK_CLIP_MODEL_DIRECTORY` at an absolute directory containing a Transformers.js CLIP model, tokenizer and processor files, and quantized ONNX weights. For example, use the files for `Xenova/clip-vit-base-patch32`. CLIP runs on CPU and scores up to three shortlisted candidates. The worker falls back to metadata ranking when the local model or thumbnails are unavailable.
+
 ### GroqCloud primary with Groq and Gemini failover
 
 ```dotenv

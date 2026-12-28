@@ -1,5 +1,11 @@
+import { createHash } from "node:crypto";
 import { MediaProviderError } from "./mediaContract.js";
 import { buildPexelsSearchQueries } from "./pexelsMediaProvider.js";
+import { plannedStockQueries, rankPlannedStockCandidates } from "./stockMatch.js";
+
+const searchCaches = new WeakMap();
+const CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+const CACHE_LIMIT = 512;
 
 const extensionMimeMap = {
   jpg: "image/jpeg",
@@ -54,6 +60,25 @@ export class PixabayMediaProvider {
   }
 
   async #fetchJson(url) {
+    const identity = createHash("sha256").update(url).digest("hex");
+    let cache = searchCaches.get(this.fetchFn);
+    if (!cache) {
+      cache = new Map();
+      searchCaches.set(this.fetchFn, cache);
+    }
+    const entry = cache.get(identity);
+    if (entry && entry.expiresAt > Date.now()) return entry.result;
+    cache.delete(identity);
+    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
+    const result = this.#requestJson(url).catch((error) => {
+      if (cache.get(identity)?.result === result) cache.delete(identity);
+      throw error;
+    });
+    cache.set(identity, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+    return result;
+  }
+
+  async #requestJson(url) {
     let response;
     try {
       response = await this.fetchFn(url, {
@@ -120,8 +145,12 @@ export class PixabayMediaProvider {
     minDurationSec = 3,
     excludeIds = [],
     fallbackQuery,
+    shotQuery,
+    requiredTerms = [],
   }) {
-    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const queries = shotQuery
+      ? plannedStockQueries(shotQuery, requiredTerms)
+      : buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
     const excluded = new Set((excludeIds ?? []).map(String));
     const preferPortrait = aspectRatio === "9:16";
 
@@ -150,8 +179,31 @@ export class PixabayMediaProvider {
           })
         : pool;
       const finalPool = portraitPool.length ? portraitPool : pool;
-      const candidate =
-        finalPool.find((hit) => Number(hit.duration ?? 0) >= minDurationSec) ?? finalPool[0];
+      const candidate = shotQuery
+        ? (
+            await rankPlannedStockCandidates(hits, {
+              query: shotQuery,
+              requiredTerms,
+              excluded,
+              aspectRatio,
+              minDurationSec,
+              fetchFn: this.fetchFn,
+              describe: (hit) => {
+                const file = selectBestPixabayVideo(hit, aspectRatio);
+                return (
+                  file && {
+                    id: `video:${hit.id}`,
+                    text: hit.tags,
+                    width: file.width,
+                    height: file.height,
+                    duration: hit.duration,
+                    thumbnail: hit.videos?.tiny?.thumbnail || file.thumbnail,
+                  }
+                );
+              },
+            })
+          )[0]
+        : (finalPool.find((hit) => Number(hit.duration ?? 0) >= minDurationSec) ?? finalPool[0]);
       if (candidate) {
         chosenHit = candidate;
         matchedQuery = query;
@@ -191,6 +243,7 @@ export class PixabayMediaProvider {
         pixabayUrl: chosenHit.pageURL,
         creator: chosenHit.user,
         durationSec: chosenHit.duration,
+        tags: chosenHit.tags,
       },
     };
   }
@@ -201,8 +254,12 @@ export class PixabayMediaProvider {
     aspectRatio = "9:16",
     excludeIds = [],
     fallbackQuery,
+    shotQuery,
+    requiredTerms = [],
   }) {
-    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const queries = shotQuery
+      ? plannedStockQueries(shotQuery, requiredTerms)
+      : buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
     const orientation = aspectRatio === "9:16" ? "vertical" : "horizontal";
     const excluded = new Set((excludeIds ?? []).map(String));
 
@@ -214,13 +271,31 @@ export class PixabayMediaProvider {
       searchUrl.searchParams.set("key", this.apiKey);
       searchUrl.searchParams.set("q", query);
       searchUrl.searchParams.set("image_type", "photo");
-      searchUrl.searchParams.set("orientation", orientation);
+      if (!shotQuery) searchUrl.searchParams.set("orientation", orientation);
       searchUrl.searchParams.set("per_page", "8");
       searchUrl.searchParams.set("safesearch", "true");
 
       const payload = await this.#fetchJson(searchUrl.toString());
       const hits = Array.isArray(payload?.hits) ? payload.hits : [];
-      const candidate = hits.find((hit) => !excluded.has(String(hit.id))) ?? hits[0];
+      const candidate = shotQuery
+        ? (
+            await rankPlannedStockCandidates(hits, {
+              query: shotQuery,
+              requiredTerms,
+              excluded,
+              aspectRatio,
+              fetchFn: this.fetchFn,
+              describe: (hit) =>
+                (hit.largeImageURL || hit.webformatURL) && {
+                  id: String(hit.id),
+                  text: hit.tags,
+                  width: hit.imageWidth,
+                  height: hit.imageHeight,
+                  thumbnail: hit.previewURL,
+                },
+            })
+          )[0]
+        : (hits.find((hit) => !excluded.has(String(hit.id))) ?? hits[0]);
       if (candidate) {
         chosenHit = candidate;
         matchedQuery = query;

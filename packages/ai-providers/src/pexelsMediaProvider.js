@@ -1,4 +1,5 @@
 import { MediaProviderError } from "./mediaContract.js";
+import { plannedStockQueries, rankPlannedStockCandidates } from "./stockMatch.js";
 
 const extensionMimeMap = {
   jpg: "image/jpeg",
@@ -239,8 +240,12 @@ export class PexelsMediaProvider {
     aspectRatio = "9:16",
     excludeIds = [],
     fallbackQuery,
+    shotQuery,
+    requiredTerms = [],
   }) {
-    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const queries = shotQuery
+      ? plannedStockQueries(shotQuery, requiredTerms)
+      : buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
     const orientation = aspectRatio === "9:16" ? "portrait" : "landscape";
     const excluded = new Set((excludeIds ?? []).map(String));
 
@@ -250,12 +255,29 @@ export class PexelsMediaProvider {
     for (const query of queries) {
       const searchUrl = new URL("https://api.pexels.com/v1/search");
       searchUrl.searchParams.set("query", query);
-      searchUrl.searchParams.set("orientation", orientation);
+      if (!shotQuery) searchUrl.searchParams.set("orientation", orientation);
       searchUrl.searchParams.set("per_page", "8");
 
       const payload = await this.#fetchJson(searchUrl.toString());
       const photos = Array.isArray(payload?.photos) ? payload.photos : [];
-      const candidate = photos.find((photo) => !excluded.has(String(photo.id))) ?? photos[0];
+      const candidate = shotQuery
+        ? (
+            await rankPlannedStockCandidates(photos, {
+              query: shotQuery,
+              requiredTerms,
+              excluded,
+              aspectRatio,
+              fetchFn: this.fetchFn,
+              describe: (photo) => ({
+                id: String(photo.id),
+                text: [photo.alt, photo.url].filter(Boolean).join(" "),
+                width: photo.width,
+                height: photo.height,
+                thumbnail: photo.src?.tiny || photo.src?.small,
+              }),
+            })
+          )[0]
+        : (photos.find((photo) => !excluded.has(String(photo.id))) ?? photos[0]);
       if (candidate) {
         chosenPhoto = candidate;
         matchedQuery = query;
@@ -270,7 +292,7 @@ export class PexelsMediaProvider {
     }
 
     const imageUrl =
-      chosenPhoto.src?.portrait ||
+      (!shotQuery && chosenPhoto.src?.portrait) ||
       chosenPhoto.src?.large2x ||
       chosenPhoto.src?.large ||
       chosenPhoto.src?.original;
@@ -312,8 +334,12 @@ export class PexelsMediaProvider {
     minDurationSec = 3,
     excludeIds = [],
     fallbackQuery,
+    shotQuery,
+    requiredTerms = [],
   }) {
-    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const queries = shotQuery
+      ? plannedStockQueries(shotQuery, requiredTerms)
+      : buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
     const orientation = aspectRatio === "9:16" ? "portrait" : "landscape";
     const excluded = new Set((excludeIds ?? []).map(String));
 
@@ -323,7 +349,7 @@ export class PexelsMediaProvider {
     for (const query of queries) {
       const searchUrl = new URL("https://api.pexels.com/videos/search");
       searchUrl.searchParams.set("query", query);
-      searchUrl.searchParams.set("orientation", orientation);
+      if (!shotQuery) searchUrl.searchParams.set("orientation", orientation);
       searchUrl.searchParams.set("per_page", "8");
 
       const payload = await this.#fetchJson(searchUrl.toString());
@@ -332,8 +358,31 @@ export class PexelsMediaProvider {
         (item) => !excluded.has(`video:${item.id}`) && !excluded.has(String(item.id)),
       );
       const pool = fresh.length ? fresh : videos;
-      const candidate =
-        pool.find((item) => Number(item.duration ?? 0) >= minDurationSec) ?? pool[0];
+      const candidate = shotQuery
+        ? (
+            await rankPlannedStockCandidates(videos, {
+              query: shotQuery,
+              requiredTerms,
+              excluded,
+              aspectRatio,
+              minDurationSec,
+              fetchFn: this.fetchFn,
+              describe: (item) => {
+                const file = selectBestVideoFile(item.video_files, aspectRatio);
+                return (
+                  file && {
+                    id: `video:${item.id}`,
+                    text: [item.url, item.alt].filter(Boolean).join(" "),
+                    width: file.width ?? item.width,
+                    height: file.height ?? item.height,
+                    duration: item.duration,
+                    thumbnail: item.video_pictures?.[0]?.picture ?? item.image,
+                  }
+                );
+              },
+            })
+          )[0]
+        : (pool.find((item) => Number(item.duration ?? 0) >= minDurationSec) ?? pool[0]);
       if (candidate) {
         chosenVideo = candidate;
         matchedQuery = query;

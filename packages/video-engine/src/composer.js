@@ -167,6 +167,7 @@ function findSceneVideoClipRecord(sceneId, assets) {
       asset?.type === "VIDEO_CLIP" &&
       asset.status === "READY" &&
       asset.scriptSceneId === sceneId &&
+      asset.metadata?.shotIndex !== 1 &&
       asset.storageKey &&
       isVideoClipMime(asset.mimeType ?? "video/mp4"),
   );
@@ -183,9 +184,47 @@ function findSceneRasterRecord(sceneId, composition, assetById, assets) {
       asset?.type === "IMAGE" &&
       asset.status === "READY" &&
       asset.scriptSceneId === sceneId &&
+      asset.metadata?.shotIndex !== 1 &&
       asset.storageKey &&
       isRasterImageMime(asset.mimeType),
   );
+}
+
+function isVideoClipRecord(asset) {
+  return asset.type === "VIDEO_CLIP" && isVideoClipMime(asset.mimeType ?? "video/mp4");
+}
+
+function findSceneShots(sceneId, assets) {
+  const shots = (assets ?? []).filter(
+    (asset) =>
+      asset?.status === "READY" &&
+      asset.scriptSceneId === sceneId &&
+      asset.storageKey &&
+      [0, 1].includes(asset.metadata?.shotIndex) &&
+      (isVideoClipRecord(asset) || (asset.type === "IMAGE" && isRasterImageMime(asset.mimeType))),
+  );
+  const opening = shots.find((shot) => shot.metadata.shotIndex === 0);
+  const closing = shots.find(
+    (shot) =>
+      shot.metadata.shotIndex === 1 &&
+      (!opening?.generationJobId ||
+        !shot.generationJobId ||
+        shot.generationJobId === opening.generationJobId),
+  );
+  return [opening, closing].filter(Boolean);
+}
+
+async function stageVisual(asset, name, storage, tempDir) {
+  if (!asset) return null;
+  const isVideo = isVideoClipRecord(asset);
+  const filename = `${name}.${mimeToExt(asset.mimeType ?? "video/mp4")}`;
+  try {
+    const bytes = await storage.getObject(asset.storageKey);
+    await writeFile(path.join(tempDir, filename), bytes);
+    return { filename, isVideo };
+  } catch {
+    return null;
+  }
 }
 
 function buildKenBurnsFilters({ sceneIndex, width, height, totalFrames, fps }) {
@@ -217,6 +256,21 @@ function buildKenBurnsFilters({ sceneIndex, width, height, totalFrames, fps }) {
   ];
 }
 
+function visualInput({ filename, isVideo }) {
+  return isVideo ? ["-stream_loop", "-1", "-i", filename] : ["-loop", "1", "-i", filename];
+}
+
+function buildVisualFilters({ isVideo, width, height, fps, totalFrames, sceneIndex }) {
+  return isVideo
+    ? [
+        `scale=${width}:${height}:force_original_aspect_ratio=increase`,
+        `crop=${width}:${height}`,
+        "setsar=1",
+        `fps=${fps}`,
+      ]
+    : [...buildKenBurnsFilters({ sceneIndex, width, height, totalFrames, fps }), "setsar=1"];
+}
+
 async function buildCinematicOverlayFilters({
   scene,
   sceneIndex,
@@ -227,6 +281,7 @@ async function buildCinematicOverlayFilters({
   hasFontFile,
   hasVisualMedia,
   burnSubtitles,
+  fade,
 }) {
   const filters = [];
   const fontPrefix = hasFontFile ? "fontfile=Arial.ttf:" : "";
@@ -250,8 +305,10 @@ async function buildCinematicOverlayFilters({
     });
   }
 
-  const fadeOutStart = Math.max(0.2, Number(durationSec) - 0.2).toFixed(2);
-  filters.push(`fade=t=in:st=0:d=0.20`, `fade=t=out:st=${fadeOutStart}:d=0.20`);
+  if (fade) {
+    const fadeOutStart = Math.max(0.2, Number(durationSec) - 0.2).toFixed(2);
+    filters.push(`fade=t=in:st=0:d=0.20`, `fade=t=out:st=${fadeOutStart}:d=0.20`);
+  }
   return filters;
 }
 
@@ -579,38 +636,35 @@ export async function renderShortVideo({
         await writeFile(path.join(tempDir, wavFilename), createPcmWavBuffer({ durationMs }));
       }
 
-      let videoClipFile = null;
-      const videoClipRecord = findSceneVideoClipRecord(scene.id, assets);
-      if (videoClipRecord) {
-        try {
-          const bytes = await storage.getObject(videoClipRecord.storageKey);
-          videoClipFile = `clip-${index + 1}.${mimeToExt(videoClipRecord.mimeType ?? "video/mp4")}`;
-          await writeFile(path.join(tempDir, videoClipFile), bytes);
-        } catch {
-          videoClipFile = null;
-        }
-      }
-
-      let rasterBgFile = null;
-      if (!videoClipFile) {
-        const rasterRecord = findSceneRasterRecord(scene.id, composition, assetById, assets);
-        if (rasterRecord) {
-          try {
-            const bytes = await storage.getObject(rasterRecord.storageKey);
-            rasterBgFile = `bg-${index + 1}.${mimeToExt(rasterRecord.mimeType)}`;
-            await writeFile(path.join(tempDir, rasterBgFile), bytes);
-          } catch {
-            rasterBgFile = null;
-          }
-        }
-      }
+      const plannedShots = renderMode === "template" ? [] : findSceneShots(scene.id, assets);
+      const stagedShots = (
+        await Promise.all(
+          plannedShots.map((shot) =>
+            stageVisual(shot, `s${index}-shot-${shot.metadata.shotIndex}`, storage, tempDir),
+          ),
+        )
+      ).filter(Boolean);
+      const primaryVisual =
+        stagedShots[0] ??
+        (await stageVisual(
+          findSceneVideoClipRecord(scene.id, assets),
+          `clip-${index + 1}`,
+          storage,
+          tempDir,
+        )) ??
+        (await stageVisual(
+          findSceneRasterRecord(scene.id, composition, assetById, assets),
+          `bg-${index + 1}`,
+          storage,
+          tempDir,
+        ));
 
       const useCinematic =
         renderMode === "cinematic"
           ? true
           : renderMode === "template"
             ? false
-            : Boolean(videoClipFile || !storedComposition || rasterBgFile);
+            : Boolean(primaryVisual || !storedComposition);
 
       const overlayFilters = useCinematic
         ? await buildCinematicOverlayFilters({
@@ -621,8 +675,9 @@ export async function renderShortVideo({
             height,
             tempDir,
             hasFontFile,
-            hasVisualMedia: Boolean(videoClipFile || rasterBgFile),
+            hasVisualMedia: Boolean(primaryVisual),
             burnSubtitles,
+            fade: stagedShots.length === 0,
           })
         : await buildSceneOverlayFilters({
             composition,
@@ -642,27 +697,50 @@ export async function renderShortVideo({
       const totalFrames = Math.max(1, Math.round((durationMs / 1_000) * fps));
 
       let inputArgs;
-      let baseFilters;
-      if (videoClipFile) {
-        inputArgs = ["-stream_loop", "-1", "-i", videoClipFile];
-        baseFilters = [
-          `scale=${width}:${height}:force_original_aspect_ratio=increase`,
-          `crop=${width}:${height}`,
-          "setsar=1",
-          `fps=${fps}`,
-          ...overlayFilters,
-          "format=yuv420p",
-        ];
-      } else if (rasterBgFile) {
-        inputArgs = ["-loop", "1", "-i", rasterBgFile];
-        baseFilters = [
-          ...buildKenBurnsFilters({ sceneIndex: index, width, height, totalFrames, fps }),
-          ...(useCinematic
-            ? []
-            : [`drawbox=x=0:y=0:w=${width}:h=${height}:color=${bgHex}@0.45:t=fill`]),
-          ...overlayFilters,
-          "format=yuv420p",
-        ];
+      let filterArgs;
+      let videoMap = "0:v:0";
+      let audioMap = "1:a:0";
+      if (stagedShots.length === 2) {
+        inputArgs = stagedShots.flatMap(visualInput);
+        const firstFrames = Math.max(1, Math.round(totalFrames * (index === 0 ? 0.4 : 0.5)));
+        const frameCounts = [firstFrames, Math.max(1, totalFrames - firstFrames)];
+        const graph = stagedShots.map((shot, shotIndex) => {
+          const shotFrames = frameCounts[shotIndex];
+          const filters = [
+            ...buildVisualFilters({
+              ...shot,
+              width,
+              height,
+              fps,
+              totalFrames: shotFrames,
+              sceneIndex: index + shotIndex,
+            }),
+            `trim=end_frame=${shotFrames}`,
+            "setpts=PTS-STARTPTS",
+            "format=yuv420p",
+          ];
+          return `[${shotIndex}:v:0]${filters.join(",")}[shot${shotIndex}]`;
+        });
+        // Both shots share the original scene WAV, so cuts do not change the caption clock.
+        const postCut = [...overlayFilters, `fps=${fps}`, "format=yuv420p"];
+        graph.push(`[shot0][shot1]concat=n=2:v=1:a=0,${postCut.join(",")}[scene]`);
+        filterArgs = ["-filter_complex", graph.join(";")];
+        videoMap = "[scene]";
+        audioMap = "2:a:0";
+      } else if (primaryVisual) {
+        inputArgs = visualInput(primaryVisual);
+        const baseFilters = buildVisualFilters({
+          ...primaryVisual,
+          width,
+          height,
+          totalFrames,
+          fps,
+          sceneIndex: index,
+        });
+        if (!useCinematic && !primaryVisual.isVideo) {
+          baseFilters.push(`drawbox=x=0:y=0:w=${width}:h=${height}:color=${bgHex}@0.45:t=fill`);
+        }
+        filterArgs = ["-vf", [...baseFilters, ...overlayFilters, "format=yuv420p"].join(",")];
       } else {
         inputArgs = [
           "-f",
@@ -670,7 +748,7 @@ export async function renderShortVideo({
           "-i",
           `color=c=${bgHex}:s=${width}x${height}:d=${durationSec}:r=${fps}`,
         ];
-        baseFilters = [...overlayFilters, `fps=${fps}`, "format=yuv420p"];
+        filterArgs = ["-vf", [...overlayFilters, `fps=${fps}`, "format=yuv420p"].join(",")];
       }
 
       const audioFilterArgs = hasRealAudio
@@ -684,12 +762,11 @@ export async function renderShortVideo({
           ...inputArgs,
           "-i",
           wavFilename,
+          ...filterArgs,
           "-map",
-          "0:v:0",
+          videoMap,
           "-map",
-          "1:a:0",
-          "-vf",
-          baseFilters.join(","),
+          audioMap,
           ...audioFilterArgs,
           "-t",
           durationSec,

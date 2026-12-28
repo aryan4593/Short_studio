@@ -1,5 +1,6 @@
 import { MediaProviderError } from "./mediaContract.js";
 import { buildPexelsSearchQueries } from "./pexelsMediaProvider.js";
+import { plannedStockQueries, rankPlannedStockCandidates } from "./stockMatch.js";
 
 const extensionMimeMap = {
   jpg: "image/jpeg",
@@ -9,6 +10,40 @@ const extensionMimeMap = {
 };
 
 const SUPPORTED_RASTER_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const EDITABLE_LICENSES = new Set(["by", "by-sa", "cc0", "pdm"]);
+let openverseLimitedUntil = 0;
+
+function plainText(html) {
+  return String(html ?? "")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function describeCommonsPage(page) {
+  const info = page.imageinfo?.[0];
+  const metadata = info?.extmetadata;
+  const license = metadata?.LicenseShortName?.value ?? "";
+  if (
+    !page.pageid ||
+    !SUPPORTED_RASTER_MIMES.has(info?.mime) ||
+    !/^(?:CC BY(?:-SA)?(?:\s+\d+(?:\.\d+)?\b|$)|CC0\b|Public domain\b|PD(?:\b|-))/iu.test(license)
+  )
+    return null;
+  return {
+    id: String(page.pageid),
+    title: page.title,
+    text: [page.title, plainText(metadata?.ImageDescription?.value), metadata?.Categories?.value]
+      .filter(Boolean)
+      .join(" "),
+    isPhotograph: /\b(?:taken with|photographs of|camera model)\b/iu.test(
+      metadata?.Categories?.value ?? "",
+    ),
+    width: info.thumbwidth ?? info.width,
+    height: info.thumbheight ?? info.height,
+    thumbnail: info.thumburl,
+  };
+}
 
 function mimeFromUrl(url, headerType) {
   const cleanHeader =
@@ -68,6 +103,11 @@ export class OpenverseMediaProvider {
     }
 
     if (!response.ok) {
+      if (response.status === 429) {
+        const seconds = Number(response.headers?.get?.("retry-after"));
+        openverseLimitedUntil =
+          Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 60_000);
+      }
       throw new MediaProviderError(`Openverse returned HTTP ${response.status}.`, {
         code: response.status === 429 ? "MEDIA_RATE_LIMITED" : "MEDIA_HTTP_ERROR",
         status: response.status,
@@ -98,45 +138,181 @@ export class OpenverseMediaProvider {
     return null;
   }
 
+  async #resolveCommonsImage(queries, excluded, plan) {
+    const searches = plan
+      ? queries
+      : [
+          ...new Set([
+            ...queries,
+            ...queries.flatMap((query) =>
+              query
+                .split(/\s+/u)
+                .filter((word) => word.length > 3)
+                .slice(-2),
+            ),
+          ]),
+        ].slice(0, 8);
+    for (const query of searches) {
+      const url = new URL("https://commons.wikimedia.org/w/api.php");
+      const exactFile = plan && /^File:[^|\r\n]+\.(?:jpe?g|png|webp)$/iu.test(query);
+      for (const [key, value] of Object.entries({
+        action: "query",
+        ...(exactFile
+          ? { titles: query }
+          : {
+              generator: "search",
+              gsrsearch: `${query} filetype:bitmap`,
+              gsrnamespace: "6",
+              gsrlimit: "12",
+            }),
+        prop: "imageinfo",
+        iiprop: "url|extmetadata|size|mime",
+        iiurlwidth: "1200",
+        format: "json",
+      }))
+        url.searchParams.set(key, value);
+      const payload = await this.#fetchJson(url.toString());
+      const pages = Object.values(payload.query?.pages ?? {});
+      const candidates = plan
+        ? await rankPlannedStockCandidates(pages, {
+            ...plan,
+            excluded,
+            describe: describeCommonsPage,
+            fetchFn: this.fetchFn,
+          })
+        : pages;
+      for (const page of candidates) {
+        const info = page.imageinfo?.[0];
+        const license = info?.extmetadata?.LicenseShortName?.value;
+        if (
+          !info ||
+          (exactFile && !describeCommonsPage(page)) ||
+          !SUPPORTED_RASTER_MIMES.has(info.mime) ||
+          !/^(?:CC(?:[ -]|0\b)|Public domain|PD(?:\b|-))/i.test(license ?? "") ||
+          excluded.has(String(page.pageid))
+        )
+          continue;
+        const downloaded = await this.#tryDownloadCandidate({
+          url: info.thumburl ?? info.url,
+          ...(exactFile && info.thumburl ? { thumbnail: info.url } : {}),
+        });
+        if (!downloaded) continue;
+        const creator = plainText(info.extmetadata?.Artist?.value);
+        return {
+          provider: "wikimedia-commons",
+          providerAssetId: String(page.pageid),
+          ...downloaded,
+          width: info.thumbwidth ?? info.width,
+          height: info.thumbheight ?? info.height,
+          license,
+          attribution: creator
+            ? `${creator} · Wikimedia Commons`
+            : `Wikimedia Commons · ${page.title}`,
+          isMock: false,
+          metadata: {
+            isMock: false,
+            query,
+            title: page.title,
+            landingUrl: info.descriptionurl,
+            creator: creator || undefined,
+            license,
+            licenseUrl: info.extmetadata?.LicenseUrl?.value,
+          },
+        };
+      }
+    }
+    throw new MediaProviderError("No licensed image was found on Wikimedia Commons.", {
+      code: "MEDIA_NOT_FOUND",
+    });
+  }
+
   async resolveImage({
     description,
     generationRequest,
     aspectRatio = "9:16",
     excludeIds = [],
     fallbackQuery,
+    shotQuery,
+    requiredTerms = [],
   }) {
-    const queries = buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
+    const plan = shotQuery ? { query: shotQuery, requiredTerms, aspectRatio } : null;
+    const queries = plan
+      ? plannedStockQueries(shotQuery, requiredTerms)
+      : buildPexelsSearchQueries(description, generationRequest, fallbackQuery);
     const excluded = new Set((excludeIds ?? []).map(String));
     const aspectFilter = aspectRatio === "9:16" ? "tall" : "wide";
+
+    if (plan && /^File:[^|\r\n]+\.(?:jpe?g|png|webp)$/iu.test(shotQuery))
+      return this.#resolveCommonsImage(queries, excluded, plan);
+
+    if (Date.now() < openverseLimitedUntil)
+      return this.#resolveCommonsImage(queries, excluded, plan);
 
     for (const query of queries) {
       const searchUrl = new URL("https://api.openverse.org/v1/images/");
       searchUrl.searchParams.set("q", query);
-      searchUrl.searchParams.set("aspect_ratio", aspectFilter);
+      if (!plan) searchUrl.searchParams.set("aspect_ratio", aspectFilter);
+      if (plan) searchUrl.searchParams.set("license", "by,by-sa,cc0,pdm");
       searchUrl.searchParams.set("extension", "jpg,png,webp");
       searchUrl.searchParams.set("page_size", "12");
 
-      let payload = await this.#fetchJson(searchUrl.toString());
+      let payload;
+      try {
+        payload = await this.#fetchJson(searchUrl.toString());
+      } catch (error) {
+        if (error.code === "MEDIA_RATE_LIMITED")
+          return this.#resolveCommonsImage(queries, excluded, plan);
+        throw error;
+      }
       let results = Array.isArray(payload?.results) ? payload.results : [];
 
-      if (!results.length) {
+      if (!plan && !results.length) {
         const broadUrl = new URL("https://api.openverse.org/v1/images/");
         broadUrl.searchParams.set("q", query);
         broadUrl.searchParams.set("page_size", "12");
-        payload = await this.#fetchJson(broadUrl.toString());
+        try {
+          payload = await this.#fetchJson(broadUrl.toString());
+        } catch (error) {
+          if (error.code === "MEDIA_RATE_LIMITED")
+            return this.#resolveCommonsImage(queries, excluded, plan);
+          throw error;
+        }
         results = Array.isArray(payload?.results) ? payload.results : [];
       }
 
       if (!results.length) continue;
 
-      const ranked = rankCandidates(results, excluded, aspectRatio).slice(0, 5);
+      const ranked = (
+        plan
+          ? await rankPlannedStockCandidates(results, {
+              ...plan,
+              excluded,
+              fetchFn: this.fetchFn,
+              describe: (item) => {
+                if (!item.id || !EDITABLE_LICENSES.has(item.license)) return null;
+                const tags = Array.isArray(item.tags) ? item.tags.map((tag) => tag.name) : [];
+                return {
+                  id: String(item.id),
+                  title: item.title,
+                  text: [item.title, ...tags].filter(Boolean).join(" "),
+                  width: item.width,
+                  height: item.height,
+                  thumbnail: item.thumbnail,
+                };
+              },
+            })
+          : rankCandidates(results, excluded, aspectRatio)
+      ).slice(0, 5);
       for (const candidate of ranked) {
         const downloaded = await this.#tryDownloadCandidate(candidate);
         if (!downloaded) continue;
 
-        const licenseLabel = candidate.license
-          ? `CC ${String(candidate.license).toUpperCase()}${candidate.license_version ? ` ${candidate.license_version}` : ""}`
-          : "Openverse License";
+        const licenseLabel =
+          candidate.license === "pdm"
+            ? "Public Domain Mark"
+            : candidate.license
+              ? `CC ${String(candidate.license).toUpperCase()}${candidate.license_version ? ` ${candidate.license_version}` : ""}`
+              : "Openverse License";
 
         return {
           provider: this.name,
@@ -157,14 +333,13 @@ export class OpenverseMediaProvider {
             landingUrl: candidate.foreign_landing_url,
             creator: candidate.creator,
             license: licenseLabel,
+            licenseUrl: candidate.license_url,
           },
         };
       }
     }
 
-    throw new MediaProviderError(`No Openverse image found for "${queries[0]}".`, {
-      code: "MEDIA_NOT_FOUND",
-    });
+    return this.#resolveCommonsImage(queries, excluded, plan);
   }
 
   async healthCheck() {

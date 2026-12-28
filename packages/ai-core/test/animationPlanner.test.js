@@ -77,3 +77,26 @@ test("planSceneCanvasAnimation repairs invalid syntax once and falls back cleanl
   assert.ok(fallback.renderBody.length > 50);
   assert.match(buildFallbackCanvasBody({ title: "BFS" }), /helpers\.drawRoundRect/u);
 });
+
+test("planSceneCanvasAnimation uses a deterministic visual when the AI provider fails", async () => {
+  const planned = await planSceneCanvasAnimation({
+    llmProvider: {
+      name: "groq",
+      async generateStructuredOutput() {
+        throw new Error("Provider unavailable");
+      },
+    },
+    script: { id: "script", title: "Imaginary City", scenes: [] },
+    scene: {
+      id: "scene",
+      narration: "Explore the city.",
+      visualDescription: "A floating city made of glass",
+    },
+    sceneIndex: 0,
+    durationSec: 5,
+  });
+  assert.equal(planned.isFallback, true);
+  assert.equal(planned.error, "Provider unavailable");
+  assert.match(planned.renderBody, /A floating city made of glass/u);
+  assert.doesNotThrow(() => validateCanvasRenderBody(planned.renderBody));
+});

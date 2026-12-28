@@ -26,6 +26,8 @@ export class TTSProviderError extends Error {
  *   aspectRatio?: string,
  *   style?: string,
  *   excludeIds?: string[],
+ *   shotQuery?: string,
+ *   requiredTerms?: string[],
  * }) => Promise<{
  *   provider: string,
  *   providerAssetId: string,
@@ -45,6 +47,8 @@ export class TTSProviderError extends Error {
  *   style?: string,
  *   minDurationSec?: number,
  *   excludeIds?: string[],
+ *   shotQuery?: string,
+ *   requiredTerms?: string[],
  * }) => Promise<{
  *   provider: string,
  *   providerAssetId: string,

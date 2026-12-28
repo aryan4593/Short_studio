@@ -1,0 +1,7 @@
+# Stock media fallback for uncommon scenes
+
+The live Openverse worker logged repeated `MEDIA_NOT_FOUND` errors from Wikimedia Commons and one Commons timeout. Openverse now also searches Commons when its own results are empty. Commons searches progressively broader terms and accepts CC0 and PD license labels alongside CC BY and public-domain labels. Source page and license remain on selected assets.
+
+When script-driven stock sourcing returns a `MEDIA_*` error, the worker uses the existing code-driven Canvas animation mode for that media job. If the animation LLM also fails, it renders the deterministic Canvas fallback. The editor explains this outcome. This produces a visual for niche or fictional subjects without claiming that a relevant stock photo was found. It currently switches the entire job to animations, including scenes that had stock matches.
+
+In the isolated WSL checkout, focused provider/core/worker tests passed 20/20, the final full `npm test` passed 91/91, `npm run test:integration` passed 3/3, and lint and web build passed. Prisma client generation succeeded and all five migrations were current. Repository-wide formatting still flags 19 unrelated files; changed source files passed Prettier. The live worker restarted with `mediaProvider=openverse` and no active jobs. A user-authenticated refresh of the failed script was not run; an existing failed job needs a new **Refresh media** request.

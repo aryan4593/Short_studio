@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { buildTemplateElements, defaultContinuity, visualTemplateRegistry } from "@shorts/ai-core";
 import { MockTTSProvider } from "@shorts/ai-providers";
 import { createLocalAssetStorage } from "@shorts/shared/storage";
@@ -301,4 +302,118 @@ test("renderShortVideo renders cinematic VIDEO_CLIP scenes without requiring tem
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test("cinematic shot order is visible at frame one and cuts without shortening narration", async (t) => {
+  const bins = await findInstalledBinaries();
+  if (!bins) {
+    t.skip("FFmpeg binary is not available in this environment.");
+    return;
+  }
+
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "shorts-video-shots-"));
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const storage = createLocalAssetStorage({ rootDir });
+  const ffmpeg = (args) =>
+    promisify(execFile)(bins.ffmpegBin, ["-v", "error", "-y", ...args], {
+      cwd: rootDir,
+      encoding: "buffer",
+      timeout: 15_000,
+      windowsHide: true,
+    });
+  await ffmpeg([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=red:s=640x360",
+    "-frames:v",
+    "1",
+    "-update",
+    "1",
+    "-threads",
+    "1",
+    "opening.png",
+  ]);
+  await ffmpeg([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=blue:s=640x360:r=24:d=0.7",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "closing.mp4",
+  ]);
+  const audio = await new MockTTSProvider().synthesize({
+    text: "A continuous line of narration.",
+    targetDurationSec: 2.7,
+  });
+  const audioAsset = await storage.putObject({ key: "narration.wav", body: audio.audioBytes });
+  const scene = { id: "scene", sceneNumber: 1, duration: 8, narration: "A line of narration." };
+  const shot = (shotIndex, type, storageKey, mimeType) => ({
+    type,
+    status: "READY",
+    scriptSceneId: scene.id,
+    generationJobId: "prep",
+    storageKey,
+    mimeType,
+    metadata: { shotIndex, shotCount: 2 },
+  });
+  // Submit the assets in reverse order to exercise the metadata-based ordering.
+  const result = await renderShortVideo({
+    ...bins,
+    storage,
+    script: { id: "script", projectId: "project", scenes: [scene] },
+    assets: [
+      shot(1, "VIDEO_CLIP", "closing.mp4", "video/mp4"),
+      shot(0, "IMAGE", "opening.png", "image/png"),
+      {
+        type: "AUDIO",
+        status: "READY",
+        scriptSceneId: scene.id,
+        storageKey: audioAsset.storageKey,
+        metadata: { durationMs: audio.durationMs },
+      },
+    ],
+    videoId: "cut",
+    options: { renderMode: "cinematic", width: 360, height: 640, preset: "ultrafast" },
+  });
+  assert.ok(Math.abs(result.probe.durationMs - audio.durationMs) < 100);
+  assert.equal(result.probe.audioCodec, "aac");
+  const readPixel = async (seconds) => {
+    const { stdout } = await ffmpeg([
+      "-ss",
+      String(seconds),
+      "-i",
+      result.storageKey,
+      "-frames:v",
+      "1",
+      "-vf",
+      "crop=2:2:0:0,format=rgb24",
+      "-c:v",
+      "rawvideo",
+      "-threads",
+      "1",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ]);
+    assert.equal(stdout.length, 12);
+    return [...stdout.subarray(0, 3)];
+  };
+  const [firstRed, , firstBlue] = await readPixel(0);
+  const [preCutRed, , preCutBlue] = await readPixel(0.9);
+  const [laterRed, , laterBlue] = await readPixel(1.25);
+  const [lastRed, , lastBlue] = await readPixel(2.55);
+  assert.ok(
+    firstRed > 200 && firstBlue < 40,
+    `expected red first frame, got ${firstRed}/${firstBlue}`,
+  );
+  assert.ok(preCutRed > 200 && preCutBlue < 40);
+  assert.ok(
+    laterBlue > 200 && laterRed < 40,
+    `expected blue second shot, got ${laterRed}/${laterBlue}`,
+  );
+  assert.ok(lastBlue > 200 && lastRed < 40);
 });

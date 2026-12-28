@@ -30,12 +30,15 @@ export const visualPlanningJobPayloadSchema = z
 
 export const mediaPrepareOptionsSchema = z
   .object({
-    visualMode: z.enum(["auto", "ai-animation", "script-driven", "template"]).default("auto"),
+    visualMode: z
+      .enum(["auto", "storyboard", "ai-animation", "script-driven", "template"])
+      .default("auto"),
     mediaPreference: z.enum(["video-or-image", "image-only"]).default("video-or-image"),
     generateImages: z.boolean().default(true),
     generateAudio: z.boolean().default(true),
     generateSubtitles: z.boolean().default(true),
     voice: z.string().trim().min(1).max(80).optional(),
+    stockQuery: z.string().trim().min(3).max(100).optional(),
     force: z.boolean().default(false),
   })
   .strict();
@@ -49,7 +52,16 @@ export const mediaPrepareJobPayloadSchema = z
     targetSceneId: z.string().min(1).optional(),
     options: mediaPrepareOptionsSchema.default({}),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ targetSceneId, options }) =>
+      !options.stockQuery ||
+      (targetSceneId && options.visualMode === "storyboard" && options.generateImages),
+    {
+      path: ["options", "stockQuery"],
+      message: "A stock query requires a single storyboard scene.",
+    },
+  );
 
 export const videoRenderOptionsSchema = z
   .object({

@@ -197,13 +197,28 @@ export async function planSceneCanvasAnimation({
       previousRenderBody: lastBody,
     });
 
-    const raw = await llmProvider.generateStructuredOutput({
-      systemPrompt,
-      userPrompt,
-      schema: canvasSceneAnimationSchema,
-      schemaName: "CanvasSceneAnimation",
-      context: { scriptId: script.id, sceneId: scene.id, attempt },
-    });
+    let raw;
+    try {
+      raw = await llmProvider.generateStructuredOutput({
+        systemPrompt,
+        userPrompt,
+        schema: canvasSceneAnimationSchema,
+        schemaName: "CanvasSceneAnimation",
+        context: { scriptId: script.id, sceneId: scene.id, attempt },
+      });
+    } catch (error) {
+      return {
+        title: `Scene ${sceneIndex + 1}`,
+        visualSummary: scene.visualDescription || scene.narration || `Scene ${sceneIndex + 1}`,
+        renderBody: buildFallbackCanvasBody({
+          title: script.title,
+          narration: scene.narration,
+          visualDescription: scene.visualDescription,
+        }),
+        isFallback: true,
+        error: error?.message ?? "Animation provider unavailable.",
+      };
+    }
 
     try {
       const parsed = canvasSceneAnimationSchema.parse(raw);

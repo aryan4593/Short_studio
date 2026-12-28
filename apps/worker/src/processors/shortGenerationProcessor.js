@@ -44,7 +44,7 @@ export function createShortGenerationProcessor({
         });
       }
       if (record.currentStage !== "video-render") {
-        await prepareMedia({
+        const prepared = await prepareMedia({
           data: {
             ...data,
             generatedScriptId,
@@ -52,6 +52,16 @@ export function createShortGenerationProcessor({
           },
           updateProgress,
         });
+        const missingScenes = prepared?.missingShots
+          ?.filter(({ shotIndex }) => shotIndex === 0)
+          .map(({ sceneNumber }) => sceneNumber);
+        if (missingScenes?.length) {
+          const error = new UnrecoverableError(
+            `No suitable stock visual for scene ${missingScenes.join(", ")}. Review the script and refresh its visuals before rendering.`,
+          );
+          error.code = "VISUAL_REVIEW_REQUIRED";
+          throw error;
+        }
       }
       return await renderVideo({
         data: {

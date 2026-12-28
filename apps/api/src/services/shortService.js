@@ -6,7 +6,7 @@ import { SHORT_GENERATE_JOB, SCRIPT_GENERATE_JOB } from "@shorts/shared/queues";
 import { HttpError } from "../utils/httpError.js";
 
 const settings = {
-  visualMode: z.enum(["ai-animation", "script-driven"]).default("ai-animation"),
+  visualMode: z.enum(["storyboard", "ai-animation", "script-driven"]).default("storyboard"),
   captions: z.boolean().default(true),
 };
 const creation = {

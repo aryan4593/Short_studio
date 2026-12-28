@@ -70,7 +70,7 @@ test(
       writeScript,
       renderVideo,
       async prepareMedia({ data }) {
-        assert.equal(data.options.visualMode, "ai-animation");
+        assert.equal(data.options.visualMode, "storyboard");
         assert.equal(data.options.generateSubtitles, true);
         const job = await prisma.generationJob.findUnique({ where: { id: data.generationJobId } });
         assert.equal(job.status, "ACTIVE");
@@ -163,6 +163,20 @@ test(
       (await scripts.update(userId, scriptId, { title: "Editable after failure" })).title,
       "Editable after failure",
     );
+    const { job: qualityReview } = await service.generate(userId, { scriptId }, randomUUID());
+    const needsReview = createShortGenerationProcessor({
+      async prepareMedia() {
+        return { missingShots: [{ sceneNumber: 2, shotIndex: 0 }] };
+      },
+      async renderVideo() {
+        assert.fail("A missing primary shot should stop automatic rendering");
+      },
+    });
+    await assert.rejects(needsReview(jobs.get(qualityReview.id)), {
+      code: "VISUAL_REVIEW_REQUIRED",
+    });
+    const flagged = await prisma.generationJob.findUnique({ where: { id: qualityReview.id } });
+    assert.equal(flagged.errorCode, "VISUAL_REVIEW_REQUIRED");
     const down = createShortService({
       queue: {
         async add() {
